@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use this preprint or verification code, please cite it as below."
+type: article
+title: "Unconditional Permanental Dominance for Imprimitive Groups with Non-Giant Primitive Tops"
+version: "1.0.0"
+date-released: "2026-12-11"
+authors:
+  - family-names: "Wu"
+    given-names: "Peiwei"
+    orcid: "https://orcid.org/0009-0008-3096-1669"
+  - family-names: "Peng"
+    given-names: "Qian"
+    email: "qianpeng@student.unimelb.edu.au"
+    orcid: "https://orcid.org/0009-0009-2486-2485"
+repository-code: "https://github.com/zxcipo753/lieb-imprimitive-non-giant-wreath-dominance"
+license: "CC-BY-4.0"
+keywords:
+  - "Lieb's permanental dominance conjecture"
+  - "immanants"
+  - "imprimitive permutation groups"
+  - "wreath products"
+  - "primitive permutation groups"
+  - "subdirect products"
+  - "positive semidefinite matrices"
+  - "symmetric Fock space"

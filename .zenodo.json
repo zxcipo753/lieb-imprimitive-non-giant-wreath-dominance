@@ -1,0 +1,39 @@
+{
+  "title": "Unconditional Permanental Dominance for Imprimitive Groups with Non-Giant Primitive Tops",
+  "upload_type": "publication",
+  "publication_type": "preprint",
+  "publication_date": "2026-12-11",
+  "version": "1.0.0",
+  "access_right": "open",
+  "license": "cc-by-4.0",
+  "creators": [
+    {
+      "name": "Wu, Peiwei",
+      "orcid": "0009-0008-3096-1669",
+      "affiliations": []
+    },
+    {
+      "name": "Peng, Qian",
+      "orcid": "0009-0009-2486-2485",
+      "affiliations": []
+    }
+  ],
+  "description": "Proves the unconditional reciprocal-metric block-permanent inequality sum_{tau in T} prod_{i=1}^b W_{i,tau(i)} <= per(A) for every block size a >= 2, every degree b >= 5, every non-giant primitive top T <= S_b (not containing A_b), and every complex Hermitian positive semidefinite matrix A of arbitrary rank, with zero lower cutoff on the degree and zero finite exceptions. Deduces unconditional block-diagonal trace transfer (Corollary A1) to every subgroup of S_a wr T and vector-state operator transfer (Corollary A2) to every subgroup of L wr T (including arbitrary subdirect kernels and arbitrary top lifts), covering supersolvable, odd-order, and solvable bases via the companion operator-level theorems. Establishes the exact dividing line between reciprocal and entrywise-absolute block weights (equality at a = 2 including singular Grams; real counterexamples for every a >= 3, b >= 2; identity-diagonal counterexamples at a = 32 real and every a >= 22 complex), three-block reciprocal dominance for all a >= 2, an O_M(log b) full-top threshold for internally orthogonal directions of multiplicity at most M, representation-wise projective-commutator and faithful-coordinate counting-measure Brascamp-Lieb subdirect-kernel criteria, and classification-free low-rank, Jordan, and Babai bounds.",
+  "keywords": [
+    "Lieb's permanental dominance conjecture",
+    "immanants",
+    "imprimitive permutation groups",
+    "wreath products",
+    "primitive permutation groups",
+    "subdirect products",
+    "positive semidefinite matrices",
+    "symmetric Fock space"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/zxcipo753/lieb-imprimitive-non-giant-wreath-dominance/tree/v1.0.0",
+      "relation": "issupplementto",
+      "scheme": "url"
+    }
+  ]
+}
