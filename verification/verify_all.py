@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
-"""Unified exact-rational verifier for unconditional reciprocal-metric dominance
-across all non-giant primitive tops T <= S_b (all a >= 2, all b >= 5), together
-with companion block-permanent and subdirect-kernel checks.
+"""Exact finite checks for the reciprocal comparison and its strictness for R > 1.
+The analytic and representation-theoretic arguments are in the manuscript.
+For the independent inventory comparison, run the accompanying GAP program.
 
 Standard library only. Zero assert statements, zero floating-point literals,
 zero external JSON cycle-count tables.
 """
 import ast
-import base64
-import json
-import zlib
-from bisect import bisect_right
+import hashlib
 from collections import Counter, deque
 from fractions import Fraction, Fraction as F
 from functools import lru_cache
@@ -28,6 +25,22 @@ def top_check(condition, message):
 # ============================================================================
 # Stage 0: First-principles algebraic & generator group inventories (25 groups)
 # ============================================================================
+CENSUS_SHA256 = '77834f368f4c1c303decfa852ed79e2908d7f81fc8f8cf280642cda66facc5f1'
+
+
+def census_digest(small, profiles):
+    """Match GAP's independently reconstructed census, including identity."""
+    rows = []
+    for b,i in sorted(small):
+        counts = profiles.get((b,i))
+        if counts is None:
+            counts = {(r,):n for r,n in small[b,i].items()}
+        for t,n in counts.items():
+            if n:
+                rows.append(f"{b}.{i}:" + ",".join(map(str,t)) + f"={n}")
+    return hashlib.sha256(("\n".join(sorted(rows))+"\n").encode("ascii")).hexdigest()
+
+
 def build_exact_algebraic_inventories():
     """Independently construct and certify all 25 large/sporadic/classical small-degree inventories
     directly from explicit permutation generators, the extended binary Golay code G_24,
@@ -337,6 +350,7 @@ def build_exact_algebraic_inventories():
         alg_hists[key] = h
 
     p24, sgs24, orbs24 = certify_mathieu_classes("M24", 24, [a24, c24, d24], (23, 22, 21, 20, 19), 5, 244823040, M24_REPS)
+    top_check([len(o) for o in orbs24] == [24,23,22,21,20,16,3], "M24 base indices")
     record((24, 1), p24)
     p23, _, _ = certify_mathieu_classes("M23", 23, [g[:23] for g in sgs24[1]], (22, 21, 20, 19), 4, 10200960, M23_REPS)
     record((23, 5), p23)
@@ -586,6 +600,7 @@ def build_exact_algebraic_inventories():
     for h in ("010200040503070806090a0b", "000306020508010407090a0b", "000804050106070302090a0b",
               "090102060504030807000a0b", "0001020708060503040a090b", "000102060708030405090b0a"):
         top_check(bsgs_contains(conj_perm(tuple(bytes.fromhex(h)), pi12), b12, o12), "12.2 Golay conjugacy")
+    alg_bsgs[12, 2] = (b12, o12)
     record((12, 2), enum_profile(o12, 12, 95040))
 
     orb11 = {11: ID12}
@@ -866,9 +881,9 @@ def build_exact_algebraic_inventories():
 
 
 # ============================================================================
-# Stage 1: Exact PrimGrp v3.4.4 census (b=5..450), uniform a>=6 & low-rank
+# Stage 1: PrimGrp v3.4.4 census (b=5..450), uniform a>=10 & low-rank
 # ============================================================================
-def stage_census_and_uniform_six(alg_hists, alg_profiles, alg_bsgs):
+def stage_census(alg_hists, alg_profiles, alg_bsgs):
 
 
     def lcm(*values):
@@ -1188,7 +1203,7 @@ def stage_census_and_uniform_six(alg_hists, alg_profiles, alg_bsgs):
             projective[r] //= p-1
         return affine, special, projective
 
-    # PrimGrp v3.4.4. H-rows are rank histograms; remaining explicit group
+    # PrimGrp 3.4.4. Named constructions or explicit group
     # generators are zero-based image lists in hexadecimal, one byte per point.
     CERTIFICATES = '''
 5 1 5 0102030400
@@ -1642,8 +1657,6 @@ def stage_census_and_uniform_six(alg_hists, alg_profiles, alg_bsgs):
 '''
 
 
-
-
     def explicit_histograms(profiles, alg_hists, alg_profiles):
         result = {}
         for line in CERTIFICATES.strip().splitlines():
@@ -1675,7 +1688,7 @@ def stage_census_and_uniform_six(alg_hists, alg_profiles, alg_bsgs):
                 while v**ell <= 450:
                     if v**ell >= 33 and (k, ell) != (1, 1):
                         test = inventory(wreath_hist(m, k, ell))
-                        check(test <= 1, f'subset/product exception {(m,k,ell)}')
+                        check(test < 1, f'subset/product exception {(m,k,ell)}')
                         values[m, k, ell] = test
                     ell += 1
         return values
@@ -1697,10 +1710,10 @@ def stage_census_and_uniform_six(alg_hists, alg_profiles, alg_bsgs):
         for b, p, d in prime_powers(33, 450):
             r = (b+3)//4 if p == 2 else (b-b//p+2)//3
             order = b * prod(b-p**i for i in range(d))
-            if order > 3**r:
+            if order >= 3**r:
                 hist = linear_hists(p, d)[0]
                 value = inventory(hist)
-                check(value <= 1, f'affine exception {(d,p)}')
+                check(value < 1, f'affine exception {(d,p)}')
                 exceptional[b] = value
         check(set(exceptional) == {64,81,128}, 'affine screening range')
         return exceptional
@@ -1743,31 +1756,39 @@ def stage_census_and_uniform_six(alg_hists, alg_profiles, alg_bsgs):
             subset_orders = {order for (m,k,ell) in ambient
                              if ell == 1 and 2*k < m and comb(m,k) == b
                              for order in (factorial(m), factorial(m)//2)}
+            # A nonunique subset order cannot be identified from the order alone.
+            # One moved pair separates at least 2*C(m-2,k-1) subsets.
+            for m,k,ell in ambient:
+                if ell==1 and 2*k<m and comb(m,k)==b:
+                    for order in (factorial(m),factorial(m)//2):
+                        check(orders[order]>0, "missing subset action")
+                        if orders[order]>1:
+                            check((m,k)==(8,3) and 6*comb(m-2,k-1)>=b, "subset motion")
             for i, n, t, u in records:
                 if n in subset_orders and orders[n] == 1:
                     counts['unique subset order'] += 1
-                elif normal_bound(b, n, t, u) <= 1:
+                elif normal_bound(b, n, t, u) < 1:
                     counts['fixed tuples'] += 1
                 elif (b,i) in exact:
                     value = inventory(exact[b,i])
-                    check(value <= 1, f'explicit residual {(b,i)}')
+                    check(value < 1, f'explicit residual {(b,i)}')
                     remaining[b,i] = value
                     counts['explicit'] += 1
                 elif b in (40, 63, 127, 255):
                     p, d = {40:(3,4), 63:(2,6), 127:(2,7), 255:(2,8)}[b]
                     value = inventory(linear_hists(p, d)[2])
-                    check(value <= 1, f'projective ambient {b}')
+                    check(value < 1, f'projective ambient {b}')
                     remaining[b,i] = value
                     counts['linear'] += 1
                 elif b in (57, 73, 85, 121):
                     maxfix = {57:9, 73:10, 85:22, 121:41}[b]
                     value = F(n-1, 3**((b-maxfix+2)//3)-1)
-                    check(value <= 1, f'projective fixed points {(b,i)}')
+                    check(value < 1, f'projective fixed points {(b,i)}')
                     remaining[b,i] = value
                     counts['projective motion'] += 1
                 elif (b,i) == (120,15):
                     value = normal_bound(b, n, t, u, 19)
-                    check(value <= 1, 'symplectic fixed points')
+                    check(value < 1, 'symplectic fixed points')
                     remaining[b,i] = value
                     counts['symplectic motion'] += 1
                 else:
@@ -1775,21 +1796,7 @@ def stage_census_and_uniform_six(alg_hists, alg_profiles, alg_bsgs):
         check(sum(counts.values()) == 2496, 'middle catalogue size')
         return counts, remaining
 
-    # Generators of small actions used in the matching-orbit certificates.
-    MATCH_ACTIONS = '''
-5 3 0102030400 0002040103
-6 2 pgl
-7 5 03010200040605 02000106030504
-8 3 0100030205040706 0203000106070405 0405060700010203 0002040603010705 0001040502030607
-8 5 0102030405060007 0003060205010407 0706030205040100
-9 7 010200040503070806 030405060708000102 000306040701080205 000102040503080607
-9 9 010203040506000708 000204060103050708 070306010504020008 000605040302010807
-11 6 09070a0306050401080002 030a020604000507010809
-12 2 010200040503070806090a0b 000306020508010407090a0b 000804050106070302090a0b 090102060504030807000a0b 0001020708060503040a090b 000102060708030405090b0a
-'''
-
-
-
+    # Generators of small actions for exact inventories and inclusions.
     def small_generators(b, fields):
         if fields in ('psl', 'pgl'):
             p = b-1
@@ -1802,399 +1809,17 @@ def stage_census_and_uniform_six(alg_hists, alg_profiles, alg_bsgs):
         return [bytes.fromhex(s) for s in fields.split()]
 
 
-    def orbit(root, operations):
-        reached, todo = {root}, deque([root])
-        while todo:
-            g = todo.popleft()
-            for act in operations:
-                h = act(g)
-                if h not in reached:
-                    reached.add(h)
-                    todo.append(h)
-        return reached
-
-
-    def classes(b, generators, order):
-        identity = bytes(range(b))
-        left = [bytes.maketrans(identity, g) for g in generators]
-        group = orbit(identity, [lambda h,t=t: h.translate(t) for t in left])
-        check(len(group) == order, 'matching group order')
-        def conjugator(g,t):
-            inv = identity.translate(bytes.maketrans(g, identity))
-            def act(h):
-                return inv.translate(bytes.maketrans(identity, h)).translate(t)
-            return act
-        acts = [conjugator(g,t) for g,t in zip(generators,left)]
-        result = []
-        while group:
-            g = next(iter(group))
-            cls = orbit(g, acts)
-            check(cls <= group, 'conjugacy partition')
-            group.difference_update(cls)
-            if g != identity:
-                result.append((g,len(cls)))
-        return result
-
-
-    def edge(i,j):
-        return max(i,j)*(max(i,j)-1)//2 + min(i,j)
-
-
-    def cycle_matchings(g):
-        options = []
-        seen = set()
-        for v in range(len(g)):
-            if v in seen:
-                continue
-            cycle = []
-            while v not in seen:
-                seen.add(v)
-                cycle.append(v)
-                v = g[v]
-            n = len(cycle)
-            if n == 1:
-                continue
-            starts = n if n % 2 else min(2,n-1)
-            options.append([tuple(edge(cycle[(s+i)%n], cycle[(s+i+1)%n])
-                                  for i in range(0,n-1,2)) for s in range(starts)])
-        return [bytes(sorted(e for chunk in choice for e in chunk)) for choice in product(*options)]
-
-
-    def matching_orbits(b, generators, order, discounts=None):
-        identity = bytes(range(comb(b,2)))
-        operations = []
-        for g in generators:
-            table = bytes.maketrans(identity, bytes(edge(g[i],g[j]) for j in range(b) for i in range(j)))
-            operations.append(lambda m,t=table: bytes(sorted(m.translate(t))))
-        owner, sizes, loads = {}, {}, Counter()
-        def identify(m):
-            if m not in owner:
-                images = orbit(m, operations)
-                rep = min(images)
-                owner.update(dict.fromkeys(images,rep))
-                sizes[rep] = len(images)
-            return owner[m]
-        discounts = {} if discounts is None else discounts
-        expected = F(0)
-        for g,n in classes(b,generators,order):
-            typ = tuple(sorted(j for j in cycles(g) if j > 1))
-            mass = n * discounts.get(typ, 1)
-            expected += mass
-            match = cycle_matchings(g)
-            for m in match:
-                loads[identify(m)] += F(mass,len(match))
-        check(sum(loads.values()) == expected, 'matching load conservation')
-        def perfect(points):
-            if not points:
-                yield ()
-                return
-            for j in range(1,len(points)):
-                for rest in perfect(points[1:j]+points[j+1:]):
-                    yield (edge(points[0],points[j]),) + rest
-        # In odd degree the dummy vertex's partner is the omitted point.
-        for tup in perfect(tuple(range(b + b%2))):
-            identify(bytes(sorted(e for e in tup if e < comb(b,2))))
-        # Record orbit transitions when a uniformly random edge is erased.
-        down = {}
-        for r in range(b//2, 1, -1):
-            for m in list(sizes):
-                if len(m) == r:
-                    down[m] = Counter(identify(m[:j]+m[j+1:]) for j in range(r))
-        return sizes, loads, down, owner
-
-
-    def matching_pass(b, certificate, a):
-        sizes, demand, down, _ = certificate
-        demand = demand.copy()
-        for r in range(b//2,0,-1):
-            num = factorial(b)//(factorial(b-2*r) * 2**r * factorial(r))
-            capacity = F(comb(b//2,r)*a**r, num)
-            for m in sizes:
-                if len(m) != r:
-                    continue
-                excess = demand[m] - capacity*sizes[m]
-                if excess > 0:
-                    if r == 1:
-                        return False
-                    for n,c in down[m].items():
-                        demand[n] += excess*c/r
-        return True
-
-
-    def corner_cost(b, certificate, a):
-        sizes, loads, _, owner = certificate
-        k = b//2
-        total = F(0)
-        # All perfect or near-perfect matchings, grouped under the action. Orbits
-        # with zero load at their own rank can also receive smaller matchings.
-        check(sum(sizes[m] for m in sizes if len(m)==k) == factorial(b)//(2**k*factorial(k)),
-              'maximal matching orbits incomplete')
-        for m in sizes:
-            if len(m) != k:
-                continue
-            coeff = []
-            for mask in range(1<<k):
-                N = bytes(e for i,e in enumerate(m) if mask>>i&1)
-                if not N:
-                    coeff.append(F(0)); continue
-                r = len(N)
-                rep = owner[N]
-                Nr = factorial(b)//(factorial(b-2*r)*2**r*factorial(r))
-                coeff.append(F(Nr,comb(k,r))*loads[rep]/sizes[rep])
-            for j in range(k):
-                for mask in range(1<<k):
-                    if mask>>j&1:
-                        coeff[mask] += coeff[mask ^ (1<<j)]
-            worst = max(coeff[S]/((1+a)**bin(S).count('1')-1) for S in range(1,1<<k))
-            total += worst*sizes[m]*F(2**k*factorial(k),factorial(b))
-        return total
-
-    # Rational matching allocations. Headers give degree, ID, lower R, denominator.
-    ROUTINGS = '''
-8 3 1 213840
-mass 00050e1b 65873
-mass 0005131a 45360
-mass 0008121a 97536
-drop 0005 1622016
-drop 00050e1b 10478160
-00050e1b 0005 3161904
-00050e1b 00050e 2619540
-0005131a 0005 2177280
-0005131a 000513 8981280
-0005131a 0005131a 35925120
-0005131a 0008 2177280
-0008121a 00 405504
-0008121a 0008 3870720
-0008121a 000812 20528640
-0008121a 0008121a 65862720
-12 2 1 2856699856260000
-mass 00050e1b2c41 1407731952410400
-mass 00050e22363e 202906736629591
-mass 0005131a2c41 140473601772000
-mass 0005131a363f 653129611200000
-mass 00051329343f 348963794903658
-drop 00050e22363e 596620855907640108
-drop 00050e3e 64866630604924800
-drop 0005131a2c 14719847360294304000
-drop 0005131a2c41 20211803295172416000
-drop 00051329343f 1131253143078960000
-00050e1b2c41 00050e 435199303236031200
-00050e1b2c41 00050e1b 111728705489280000
-00050e1b2c41 00050e1b2c 11312531430789600000
-00050e1b2c41 00050e1b2c41 25453195719276600000
-00050e1b2c41 00050e1b3f 22213698082277760000
-00050e1b2c41 00050e22 2508158079312897600
-00050e1b2c41 000513 15916460187780000
-00050e1b2c41 0005131a 3346723765409400000
-00050e22363e 00050e22 486976167911018400
-00050e22363e 00050e2236 975169776241814346
-00050e22363e 00050e22363e 10715910574881959892
-00050e22363e 00050e3e 486976167911018400
-0005131a2c41 000513 48041971806024000
-0005131a2c41 0005131a 241052700640752000
-0005131a2c41 0005131a2c 915325989146352000
-0005131a2c41 0005131a2c41 6938272138722624000
-0005131a363f 000513 223370327030400000
-0005131a363f 0005131a 826494702372900000
-0005131a363f 0005131a36 5656265715394800000
-0005131a363f 0005131a363f 28281328576974000000
-0005131a363f 00051329 674029758758400000
-00051329343f 00051329 837513107768779200
-00051329343f 0005132934 188542190513160000
-12 2 7001 1054192574562750000
-mass 00050e1b2c41 546377969835652500
-mass 00050e22363e 53395975466264375
-mass 0005131a2c41 63598204383131250
-mass 0005131a363f 241177555080000000
-mass 00051329343f 101346600722444000
-drop 00050e 531796508951400000000
-drop 00050e1b 95909011623841500000
-drop 00050e1b3f 4458641106487941450000
-drop 00050e22363e 1222460046371947477500
-drop 00050e3e 200792620570381245000
-drop 0005131a2c 3736561206861138600000
-drop 0005131a2c41 6877803717752757300000
-intercept 00050e22363e 1888489893888405
-intercept 0005131a2c41 15590645531636175
-intercept 0005131a363f 3410939707560000
-intercept 00051329343f 17395420109716638
-00050e1b2c41 00050e 77858252067105405000
-00050e1b2c41 00050e1b 536952091486393957500
-00050e1b2c41 00050e1b2c 4174602595268490000000
-00050e1b2c41 00050e1b2c41 9392855839354102500000
-00050e1b2c41 00050e1b3f 6878903290978189275000
-00050e1b2c41 00050e22 1155590623471355190000
-00050e1b2c41 0005131a 1311307127605566000000
-00050e22363e 00050e22 141369770376253335000
-00050e22363e 00050e2236 203743341061991246250
-00050e22363e 00050e22363e 2952142548896542522500
-00050e22363e 00050e3e 141369770376253335000
-0005131a2c41 000513 130885104620484112500
-0005131a2c41 0005131a2c 523540418481936450000
-0005131a2c41 0005131a2c41 3141242510891618700000
-0005131a363f 0005 35453100596760000000
-0005131a363f 0005131a 311322539615298750000
-0005131a363f 0005131a36 2087301297634245000000
-0005131a363f 0005131a363f 10436506488171225000000
-0005131a363f 00051329 389984106564360000000
-00051329343f 00051329 364999782501882066000
-00051329343f 00051329343f 6569996085033877188000
-'''
-
-    MATCH_ACTIONS += '''
-6 1 psl
-8 2 0100030205040706 0203000106070405 0405060700010203 0002040603010705 0001040506070203
-8 4 0102030405060007 0002040601030507 0706030205040100
-12 1 040807010605000903020a0b 000504060201030709080a0b 0a060405020301070809000b 000405060102030708090b0a
-'''
-
-
-
-    EXTRA_ROUTINGS = '''
-7 5 5 15750
-mass 00050e 5397
-mass 000513 5292
-mass 000c13 3163
-drop 00050e 81375
-drop 000c 160335
-00050e 00 26985
-00050e 0005 134925
-00050e 00050e 674625
-000513 00 26460
-000513 0005 132300
-000513 000513 661500
-000513 000c 132300
-000c13 000c 110705
-8 4 3 31185
-mass 00050e1b 7850
-mass 0005131a 3969
-mass 00080d1b 3969
-mass 0008121a 3822
-mass 00090c1b 3969
-mass 000c1318 3822
-drop 00050e 178605
-drop 0005131a 285768
-drop 00080d1b 285768
-drop 00090c1b 285768
-00050e1b 00050e 439425
-00050e1b 0009 55125
-0005131a 0005 59535
-0005131a 000513 71442
-0005131a 0005131a 369117
-0005131a 0008 59535
-0005131a 000c 59535
-00080d1b 0008 59535
-00080d1b 00080d 71442
-00080d1b 00080d1b 369117
-00080d1b 0009 59535
-0008121a 0008 57330
-00090c1b 0009 59535
-00090c1b 00090c 71442
-00090c1b 00090c1b 369117
-00090c1b 000c 59535
-000c1318 000c 57330
-9 8 4 441936
-mass 00050e1b 162732
-mass 00050e23 70308
-mass 00051922 70308
-mass 00051b20 15965
-mass 00090c1b 70308
-drop 00050e 9203280
-drop 000519 9203280
-drop 00051b20 23499488
-drop 00090c 9203280
-00050e1b 00050e 20178768
-00050e1b 000519 20178768
-00050e1b 00051b 20178768
-00050e1b 00090c 20178768
-00050e23 0005 1687392
-00050e23 00050e 5343408
-00050e23 00050e23 24748416
-00051922 000519 5343408
-00051922 00051922 24748416
-00051922 000c 1687392
-00051b20 0005 383160
-00051b20 00051b 830180
-00051b20 00051b20 4342480
-00051b20 0009 383160
-00051b20 000c 383160
-00090c1b 0009 1687392
-00090c1b 00090c 5343408
-00090c1b 00090c1b 24748416
-12 1 4 50705845608759040800
-mass 00050e1b2c41 8792980224223269690
-mass 00050e1b3540 17716191250039680960
-mass 00050e223440 2360687845161627336
-mass 00050e22363e 4665360286863649260
-mass 00050e2c333e 4070108167455042936
-mass 000514232841 11191947711263271445
-drop 00050e22 3548281812353512842240
-drop 00050e22363e 36724247576246400037920
-drop 00050e353e 54085026751958808777600
-drop 0005142336 32710814341375274013600
-drop 00051b 7062560869571098842480
-drop 00051b21 5322254747981631898960
-drop 00052832 10461533733016590395520
-00050e1b2c41 00050e 1090329547803685441560
-00050e1b2c41 00050e1b 1125501468700578520320
-00050e1b2c41 00050e1b2c 1433592723967589227680
-00050e1b2c41 00050e1b2c41 100397574305342900784000
-00050e1b2c41 00050e22 3306160564307949403440
-00050e1b2c41 00050e2c 1125501468700578520320
-00050e1b2c41 00051b 1090329547803685441560
-00050e1b3540 0005 336280233397730914080
-00050e1b3540 00050e 1187967014811727696800
-00050e1b3540 00050e35 3605668450130587251840
-00050e1b3540 00050e353e 18931390924654209974400
-00050e1b3540 00050e3d 7634744938533731355360
-00050e1b3540 000514 443535226544189105280
-00050e1b3540 0005142336 34220901862186659842400
-00050e1b3540 00051428 7415403231240424900320
-00050e1b3540 00051b 1187967014811727696800
-00050e1b3540 00051b32 6542162868275054802720
-00050e1b3540 000528 871794477751382532960
-00050e1b3540 00052832 9510548395477916557920
-00050e223440 0005 56656508283879056064
-00050e223440 00050e22 1189786673961460177344
-00050e223440 00050e3d 1246443182245339233408
-00050e223440 00051435 1303099690529218289472
-00050e22363e 0005 111968646884727582240
-00050e22363e 00050e22 2351341584579279227040
-00050e22363e 00050e2236 6120707929374400006320
-00050e22363e 00050e22363e 13474539576425050354080
-00050e22363e 00050e223e 6120707929374400006320
-00050e22363e 00050e2c 2239372937694551644800
-00050e22363e 00050e3e 280166384202526778400
-00050e22363e 00051435 1642206820976004539520
-00050e22363e 000532 466536028686364926000
-00050e2c333e 00050e2c 2539747496491946792064
-00050e2c333e 00050e3e 1025667258198670819872
-00050e2c333e 000532 504693412764425324064
-000514232841 0005 268606745070318514680
-000514232841 00051423 5327367110561317207820
-000514232841 00051428 6177955136617325837640
-000514232841 00051b 581981280985690115140
-000514232841 00051b21 3044209777463609833040
-'''
-
-
     @lru_cache(None)
     def triple_coefficients(a):
-        # For the tuned three-cell inequality W=a(1-theta), U=theta*k,
-        # V=theta*k**2. On a path only the two incident edges are used.
-        path, triangle = F(7*a,5), F(14*a,5)
-        if 2 <= a <= 6:
-            k = F(2) if a <= 4 else F(3)
-            theta = F(2*a)/(k*(k+2))
-            trial = 2*a if a <= 4 else F(39*a,20)
-            check(theta<=1 and trial**2<=8*(theta*k)*(theta*k*k),'tuned path coefficient')
-            path = max(path,trial)
-            k = F(12)
-            theta = F(2*a)/(k*(k+2))
-            trial = F(72*a,25)
-            check(theta<=1 and trial**2<=4*(a*(1-theta)+2*theta*k)*(theta*k*k),
-                  'tuned triangle coefficient')
-            triangle = max(triangle,trial)
+        check(2 <= a <= 10, "strength range")
+        k = 2 if a <= 4 else 3 if a <= 6 else 4
+        theta = F(2*a,k*(k+2))
+        path = 2*a if a <= 4 else F(39*a,20) if a <= 6 else F(7*a,5)
+        check(theta<=1 and path**2<=8*(theta*k)*(theta*k*k), "path")
+        k = 12
+        theta = F(2*a,k*(k+2))
+        triangle = F(72*a,25) if a <= 6 else F(14*a,5)
+        check(theta<=1 and triangle**2<=4*(a*(1-theta)+2*theta*k)*(theta*k*k), "triangle")
         return path, triangle
 
 
@@ -2207,267 +1832,6 @@ drop 00052832 10461533733016590395520
     def odd_test(profile, a):
         return sum(F(n,odd_cost(typ,a)-1) for typ,n in profile.items() if typ)
 
-
-    def read_routings(table=ROUTINGS):
-        routings = {}
-        for line in table.strip().splitlines():
-            values = line.split()
-            if len(values) == 4:
-                b, i, lower, denominator = map(int, values)
-                entries = {}
-                routings[b,i,lower] = entries
-            else:
-                kind, rep, num = values
-                key = kind if kind in ('mass','drop','intercept') else bytes.fromhex(kind)
-                entries[key,bytes.fromhex(rep)] = F(int(num),denominator)
-        return routings
-
-
-    def certify_routing(b, cert, weights, a, lower):
-        sizes, loads, down, owner = cert
-        fronts = sorted(m for m in sizes if len(m) == b//2)
-        allocated = Counter()
-        spent = F(0)
-        for m in fronts:
-            mass = weights.get(('mass',m),0)
-            intercept = weights.get(('intercept',m),0)
-            spent += mass+intercept
-            k = len(m)
-            coeff = [F(0)]
-            for S in range(1,1<<k):
-                n = owner[bytes(x for j,x in enumerate(m) if S>>j & 1)]
-                price = weights.get((m,n),0)
-                coeff.append(price)
-                allocated[n] += price
-            for j in range(k):
-                for S in range(1<<k):
-                    if S>>j & 1:
-                        coeff[S] += coeff[S ^ (1<<j)]
-            for S, demand in enumerate(coeff):
-                check(demand <= mass*((1+a)**bin(S).count('1')-1) + intercept*(lower-1),
-                      'corner inequality for ' + m.hex())
-        check(all(v >= 0 for v in weights.values()) and spent <= 1, 'routing budget')
-        for n in sizes:
-            drop = weights.get(('drop',n),0)
-            if drop:
-                check(len(n) >= 2,'drop to empty matching')
-                allocated[n] += drop
-                for sub, mult in down[n].items():
-                    allocated[sub] -= drop*mult/len(n)
-        check(all(allocated[n] >= loads[n] for n in sizes), 'uncovered matching demand')
-
-
-    @lru_cache(None)
-    def projection_constants(b, a=2):
-        # e < 2.7183, by the exponential series with a geometric tail.
-        eu = F(27183,10000)
-        check(sum(F(1,factorial(i)) for i in range(10)) + F(11,10*factorial(10)) < eu,
-              'exponential majorant')
-        constants = [0,1]
-        for j in range(2,b):
-            k = j+1
-            if a != 2:
-                harmonic = sum(F(1,i) for i in range(1,a))
-                exponent = a*k*harmonic
-                ceiling = -(-exponent.numerator//exponent.denominator)
-                value = F(factorial(a*k+a-1),factorial(a-1)*factorial(a)**k)/eu**ceiling
-                constants.append(max(1,value.numerator//value.denominator))
-                continue
-            n = 2*k
-            c2 = F(k,k+1)**2
-            check((1-c2)*(1+c2)**k >= 1 and 2**(k+2)*(n+1)**(n+1) >= (n+2)**(n+2),
-                  'angular metric endpoint')
-            exact_lower = factorial(n+1)/eu**n
-            constants.append(exact_lower.numerator//exact_lower.denominator)
-        return constants
-
-
-    GRID = 1 << 26
-
-
-    def ceil_nth(n, d):
-        if n <= 1 or d == 1:
-            return n
-        x = 1 << ((n.bit_length()+d-1)//d)
-        while True:
-            y = ((d-1)*x+n//x**(d-1))//d
-            if y >= x:
-                return x if x**d == n else x+1
-            x = y
-
-
-    def upper_power(x, p, q):
-        # Integer majorant on a fixed grid for a nonnegative rational power.
-        if x == 0:
-            return F(0)
-        x = F(x)
-        numer = GRID**q*x.numerator**p
-        denom = x.denominator**p
-        return F(ceil_nth((numer+denom-1)//denom,q),GRID)
-
-
-    TILE_GRID = 512
-    TILE_SCALE = 1 << 16
-
-
-    def four_pair_lift(t, closed):
-        # Evaluate the twelve ordered Fock minorants on a four-vertex
-        # path or cycle, with every traversed w equal to t and chords zero.
-        W = [[1 if i==j else t if abs(i-j)==1 or (closed and abs(i-j)==3) else 0
-              for j in range(4)] for i in range(4)]
-        best = F(0)
-        for i in (0,1):  # the other two eliminations are reflections
-            left = [j for j in range(4) if j!=i]
-            S = [[W[j][k]+F(10,11)*W[j][i]*W[i][k] for k in left] for j in left]
-            d,e,f = S[0][0],S[1][1],S[2][2]
-            x,y,z = S[0][1],S[0][2],S[1][2]
-            per = d*e*f+d*z*z+e*y*y+f*x*x+2*x*y*z
-            best = max(best, per+F(2,3)*max(d*z*z,e*y*y,f*x*x))
-        return best
-
-
-    @lru_cache(None)
-    def tiling_bounds(a):
-        # Lower bounds on each closed cycle at the left grid endpoint t.
-        # For a rotated tiling, t is the geometric mean of the edge weights.
-        ks = (F(5,4),F(3,2),2,F(5,2),3,4,5,6,8,12,16)
-        shapes = []
-        for k in ks:
-            theta = F(2*a)/(k*(k+2))
-            if theta<=1:
-                shapes.append((a*(1-theta),theta*k,theta*k*k))
-        table = [[] for j in range(25)]
-        for idx in range(TILE_GRID):
-            t = F(idx,TILE_GRID)
-            x = t*t
-            pair = 1+a*x
-            path = max(pair,1+2*a*x*x)
-            tri = 1+a*x+2*a*x*x
-            for w,u,v in shapes:
-                path = max(path,1+(w+u)*x,1+2*u*x+v*x*x)
-                tri = max(tri,1+(w+2*u)*x+v*x*x)
-            four = closed_four = 1
-            if a==2:
-                z = F(6,5)*x
-                path = max(path,12*x*x,(1+z)**2+F(5,3)*z*z)
-                tri = max(tri,12*x*x,(1+z)**2+F(5,3)*(t+z)**2)
-                four = four_pair_lift(t,False)
-                closed_four = four_pair_lift(t,True)
-            factors = [(n,int(TILE_SCALE*v)) for n,v in ((2,pair),(3,path),(4,four))]
-            dynamic = [TILE_SCALE]
-            for j in range(1,len(table)):
-                lower = dynamic[-1]
-                for n,v in factors:
-                    if n<=j:
-                        lower = max(lower,dynamic[j-n]*v//TILE_SCALE)
-                dynamic.append(lower)
-                if j==3:
-                    lower = max(lower,int(TILE_SCALE*tri))
-                elif j==4:
-                    lower = max(lower,int(TILE_SCALE*closed_four))
-                table[j].append(lower)
-        return table
-
-
-    @lru_cache(None)
-    def cycle_constants(a,j):
-        check(2<=j<=24,'cycle tiling length')
-        lower8 = [v**8 for v in tiling_bounds(a)[j]]
-        values = []
-        for p in range(1,25):
-            # C*t^(j*p/8) minorizes the cycle. On each grid interval
-            # use the lower bound at its left and the power at its right.
-            scale = TILE_GRID**(j*p)
-            floor8 = min(scale*x//(k+1)**(j*p) for k,x in enumerate(lower8))
-            root = ceil_nth(floor8,8)
-            values.append(F(root-(root**8>floor8),TILE_SCALE))
-        return tuple(values)
-
-
-    @lru_cache(None)
-    def type_constants(typ,a):
-        return tuple(prod(col) for col in zip(*(cycle_constants(a,j) for j in typ)))
-
-
-    def row_interval(b, profile, mode, U, constants, a, tilings=False):
-        U = F(U)
-        cap = min(1,(U-1)/a)
-        v = [F(1)]
-        for j in range(1,b):
-            v.append(min(v[-1]*cap, U/constants[j] if j>1 else cap))
-        # p_j=y_j^(gamma*s/4). Round the sixteenth roots outward once.
-        roots = sorted((upper_power(high/low,1,16) for high,low in zip(v[1:],v)),reverse=True)
-        powers, bounds = {}, {}
-        for typ, count in profile.items():
-            if not typ:
-                continue
-            s = sum(typ)
-            r = sum(j//2 for j in typ)
-            homogeneous = len(set(typ)) == 1
-            parts = (r, s if homogeneous else 2*r)
-            if parts not in bounds:
-                x = max(0, (upper_power(U,1,r)-1)/a)
-                bounds[parts] = min(1, upper_power(x,parts[1],2))
-            N = min(bounds[parts], (U-1)/(odd_cost(typ,a)-1), ((U-1)/(a*r))**r)
-            if tilings:
-                for exponent,c in enumerate(type_constants(typ,a),1):
-                    if U<c and (U/c)**8<N**exponent:
-                        N = min(N,upper_power(U/c,8,exponent))
-            best = count*N
-            pairs = 2*typ.count(2)
-            for index in (1,2,3,4):
-                k = index*s
-                if k not in powers:
-                    ps = [min(GRID,(p.numerator**k*GRID+p.denominator**k-1)//p.denominator**k)
-                          for p in roots]
-                    squares = sum(x*x for x in ps)
-                    powers[k] = ps, squares, sum(ps)**2-squares
-                ps, squares, off = powers[k]
-                if mode == 'F20':
-                    if typ == (2,2):
-                        term = squares
-                    elif typ == (4,):
-                        term = max(2*(ps[0]+ps[j])*(sum(ps)-ps[0]-ps[j]) for j in (1,2,3))
-                    else:
-                        term = 2*(ps[0]*ps[1]+ps[2]*ps[3])
-                    term = F(b*term,s*GRID**2)
-                else:
-                    off_mean = (F(off,b-2) if mode == '3-transitive' else
-                                squares-(ps[0]-ps[1])**2)
-                    term = F(count, s*(b-1)*GRID**2)*(pairs*squares+(s-pairs)*off_mean)
-                if index < 4:
-                    term *= upper_power(N,4-index,4)
-                best = min(best,term)
-            yield best
-
-
-    def row_test(b, profile, mode, a=2, probe=False, tilings=False):
-        order = sum(profile.values())
-        constants = projection_constants(b,a)
-        start = F(1)
-        ranks = [(sum(j//2 for j in typ),count) for typ,count in profile.items() if typ]
-        while sum(count*(start/(a*r))**r for r,count in ranks) > start:
-            start /= 2
-        # Adaptive bisection of failed boxes, checked with the upper-endpoint
-        # bounds and lower-endpoint budget. A power of two is only an initial cut.
-        checked = 0
-        while start < order-1:
-            end = min(2*start,order-1)
-            todo = [(start,end,0)]
-            while todo:
-                lo,hi,depth = todo.pop()
-                if sum(row_interval(b,profile,mode,1+hi,constants,a,tilings)) <= lo:
-                    checked += 1
-                    continue
-                if depth >= 15 and probe:
-                    return 0
-                check(depth < 15, f'row cover stalled: {b}, {lo}, {hi}')
-                mid = (lo+hi)/2
-                todo.extend(((lo,mid,depth+1),(mid,hi,depth+1)))
-            start = end
-        return checked
-
-    # Transitivity degrees of the consecutive non-giant records in degrees 5..32.
     TRANSITIVITIES = '''
 5 1 1 2
 6 2 3
@@ -2498,77 +1862,6 @@ drop 00052832 10461533733016590395520
 31 1 1 1 1 1 1 1 2 2 2
 32 2 2 3 2 3
 '''
-
-
-    # Additional row inequalities needed after the odd-cycle criterion. Each row
-    # below is actually verified; an omitted triple makes no negative assertion.
-    ROW_CERTS = '''
-11 5 2
-23 5 3
-5 3 2
-7 4 2
-8 1 2
-9 5 2
-9 6 2
-9 8 2
-10 3 2
-10 4 2 3
-10 6 2 3
-10 7 4
-11 5 3
-12 1 5
-12 3 2
-12 4 2 3
-13 7 3
-14 1 2
-14 2 2
-15 1 2
-16 11 5
-16 12 2
-16 16 2
-16 17 2
-16 20 2 3
-17 6 2
-17 7 2
-17 8 2
-21 5 2
-21 6 2
-21 7 2
-22 1 2
-22 2 2 3
-23 5 4
-24 1 5
-28 6 2
-31 10 2
-32 3 2
-'''
-
-
-
-    MATCH_ACTIONS += '''
-9 8 010203040506000708 070306010504020008 000605040302010807
-10 2 04080701060500090302 07040108050209000603
-10 5 01020004050307080609 00030602050801040709 00010206070803040509 09010206050403080700
-10 7 01020004050307080609 00010206070803040509 00050708010304060209 09010206050403080700
-11 5 0403090100050a07080206 00010a0602070809030504
-'''
-
-
-    def five_three():
-        from itertools import combinations
-        edges = list(combinations(range(5),2))
-        pentagons = [{tuple(sorted((i,(i+step)%5))) for i in range(5)} for step in (1,2)]
-        match = [set((e,f)) for e,f in combinations(edges,2) if set(e).isdisjoint(f)]
-        for mask in range(1<<10):
-            on = {e for j,e in enumerate(edges) if mask>>j & 1}
-            lower = 0
-            for e in edges:
-                k = sum(set(e).isdisjoint(f) for f in on)
-                lower += (1+3*(e in on))*(1+k+2*comb(k,2))
-            upper = 10*(1+sum(m <= on for m in match))
-            upper += 2*sum(int(m<=on) + int(c-m<=on) for c in pentagons for m in match if m<=c)
-            check(lower>=upper,'five-point cubic-cell corner')
-
 
     def jordan_discount(b):
         k = b//2
@@ -2615,6 +1908,20 @@ drop 00052832 10461533733016590395520
                     new[alpha] = x+u,y+t
             poly = new
         return sum(norm2(z)*prod(factorial(i) for i in alpha) for alpha,z in poly.items())
+
+
+    GRID = 1 << 26
+
+
+    def ceil_nth(n, d):
+        if n <= 1 or d == 1:
+            return n
+        x = 1 << ((n.bit_length()+d-1)//d)
+        while True:
+            y = ((d-1)*x+n//x**(d-1))//d
+            if y >= x:
+                return x if x**d == n else x+1
+            x = y
 
 
     def adversarial_psd():
@@ -2689,6 +1996,8 @@ drop 00052832 10461533733016590395520
             order = max(sum(hist.values()) for (n,i),hist in small.items() if n==b)
             check(beats(3,b,a,order) and F(a*b+3,a+1)**2>eu**3,
                   'rank-three short degrees')
+        check(F(factorial(20),2*2**9)>4464*eu**27 and 21*22>20*eu**3,
+              "Bochert rank-three start and ratio")
         return thresholds
 
 
@@ -2747,50 +2056,11 @@ drop 00052832 10461533733016590395520
         tr = {(int(v[0]),i):int(t) for row in TRANSITIVITIES.strip().splitlines()
               for v in [row.split()] for i,t in enumerate(v[1:],1)}
         check(set(tr)==set(small) and len(tr)==188, 'small catalogue coverage')
-        ok = {(b,i,a) for (b,i),h in small.items() for a in range(2,7)
-              if inventory(h,a+1)<=1 or ((b,i) in profiles and odd_test(profiles[b,i],a)<=1)}
-        for row in ROW_CERTS.strip().splitlines():
-            b, i, *strengths = map(int,row.split())
-            mode = 'F20' if (b,i)==(5,3) else ('3-transitive' if tr[b,i]>=3 else '2-transitive')
-            check(tr[b,i]>=2,'row action lacks double transitivity')
-            for a in strengths:
-                row_test(b,profiles[b,i],mode,a)
-                ok.add((b,i,a))
-        for b,i,a in ((8,5,2),(10,5,2),(10,5,3),(13,7,2),(15,4,2),(15,4,3),
-                      (16,11,4),(23,5,2),(24,1,4)):
-            mode = '3-transitive' if tr[b,i]>=3 else '2-transitive'
-            check(tr[b,i]>=2,'tiled row action')
-            row_test(b,profiles[b,i],mode,a,tilings=True)
-            ok.add((b,i,a))
-        five_three()
-        ok.add((5,3,3))
-        routings = read_routings()
-        extra = read_routings(EXTRA_ROUTINGS)
-        for line in MATCH_ACTIONS.strip().splitlines():
-            if not line.strip():
-                continue
-            b, i, data = line.split(' ',2)
-            b, i = int(b), int(i)
-            order = sum(small[b,i].values())
-            gens = small_generators(b,data)
-            cert = matching_orbits(b,gens,order)
-            for a in range(2,7):
-                if (b,i,a) not in ok and (matching_pass(b,cert,a) or corner_cost(b,cert,a)<=1):
-                    ok.add((b,i,a))
-            for (e,j,a), prices in extra.items():
-                if (b,i)==(e,j):
-                    certify_routing(b,cert,prices,a,1)
-                    ok.update((b,i,t) for t in range(a,7))
-            if (b,i)==(8,3):
-                certify_routing(b,cert,routings[b,i,1],6,1)
-                ok.add((b,i,6))
-            if (b,i)==(12,2):
-                check(F(2,5)**3 >= F(1,2)**4 and (1+F(84,5)/2)**4>7001, 'four triangles')
-                check(F(9,10)**11*(odd_cost((11,),6)-1)>=7000, 'eleven-cycle discount')
-                low = matching_orbits(b,gens,order,{(3,3,3,3):F(2,5),(11,):F(9,10)})
-                certify_routing(b,low,routings[b,i,1],6,1)
-                certify_routing(b,cert,routings[b,i,7001],6,7001)
-                ok.add((b,i,6))
+        for row in BASE_DATA.strip().splitlines():
+            b,i,*_ = map(int,row.split())
+            check(tr[b,i]>=2, "residual transitivity")
+        ok = {(b,i,a) for (b,i),h in small.items() for a in range(2,11)
+              if inventory(h,a+1)<1 or ((b,i) in profiles and odd_test(profiles[b,i],a)<1)}
         containers = [(6,2,(1,)),(5,3,range(1,3)),(7,4,range(1,4)),(8,3,(1,2)),(8,5,(4,)),
                       (9,7,range(1,7)),(9,9,(8,)),(10,7,range(3,7)),(12,4,(3,)),
                       (14,2,(1,)),(16,11,range(1,21)),(17,8,(6,7)),(21,7,(4,5,6)),
@@ -2874,11 +2144,31 @@ drop 00052832 10461533733016590395520
                     for g in small_generators(b, cert_fields[b, child]):
                         check(in_bsgs(conj_s(g, pi), alg_bsgs[b, parent]),
                               f'projective containment {b}.{child} <= {b}.{parent}')
-        for b,parent,children in containers:
-            for a in range(2,7):
-                if (b,parent,a) in ok:
-                    ok.update((b,child,a) for child in children)
-        return ok, small, containers
+
+        # Fixed-point extension for GL(3,2). The other stabilizers were built
+        # directly in the affine and Golay models.
+        seven = small_generators(7, cert_fields[7,5])
+        def linear(pi):
+            for g in seven:
+                h = [0]*8
+                for x in range(7):
+                    h[pi[x]] = pi[g[x]]
+                if any(h[x^y] != h[x]^h[y] for x,y in product(range(8),repeat=2)):
+                    return False
+            return True
+        check(any(linear(pi) for pi in permutations(range(1,8))), "7.5 fixes zero in 8.3")
+        # Conjugate into the same dodecad action as the Golay construction.
+        pi = tuple(bytes.fromhex("0008090b070305060201040a"))
+        pi12 = tuple(bytes.fromhex("0001020304080a06050b0907"))
+        check(sorted(pi)==list(range(12)), "relabelling")
+        for g in small_generators(12,cert_fields[12,1]):
+            check(in_bsgs(conj_s(conj_s(g,pi),pi12),alg_bsgs[12,2]), "12.1 in 12.2")
+        parents = {(b,i):(b,j) for b,j,ids in containers for i in ids if i!=j}
+        parents.update({(7,5):(8,3), (11,6):(12,2), (12,1):(12,2),
+                        (15,4):(16,11), (23,5):(24,1)})
+        check(not set(parents).intersection(parents.values()), "inheritance depth")
+        check(all((*key,10) in ok for key in small), "strength ten")
+        return ok, small, parents
 
 
     def run_census(alg_hists, alg_profiles):
@@ -2906,7 +2196,7 @@ drop 00052832 10461533733016590395520
                 family = 4
             check(value < F(limits[family], 10**6), 'subset/product table upper bound')
         # Self-contained b>=451 tail arithmetic (Liebeck-Saxl + Maroti + subset/product)
-        check(451**81 <= 3**451 and 512**90 <= 3**512, 'tail normal branch b>=451')
+        check(451**81 < 3**451 and 512**90 < 3**512, 'tail normal branch b>=451')
         check((2*31)**6 <= 3**29 and 32**6 <= 3*31**6 and comb(30, 2) < 451
               and (2*30)**9 <= 3**91 and (2*15)**84 <= 3**451, 'tail one-subset branch b>=451')
         check(21**2 < 451 and (5*22)**6 <= 2**6 * 3**22 and 23**6 <= 3*22**6
@@ -2916,6 +2206,8 @@ drop 00052832 10461533733016590395520
                   f'tail ell>=3 minimal pair {(v_t, ell_t)}')
         check(F(3, 2) * (F(1, 12) + F(1, 64)) < 1, 'tail ell>=3 total')
         small = {k: h for k, h in exact.items() if k[0] <= 32}
+        check(set(small)-set(profiles)=={(27,10),(31,9)}, "rank-only actions")
+        check(census_digest(small,profiles)==CENSUS_SHA256, "independent GAP census digest")
         failed = sorted(k for k, h in small.items() if inventory(h) > 1)
         expected_raw = {
             (5,2):3, (5,3):4, (6,1):7, (6,2):9, (7,3):4, (7,4):4, (7,5):9,
@@ -2932,29 +2224,371 @@ drop 00052832 10461533733016590395520
         }
         check(len(failed) == 66 and set(failed) == set(expected_raw), 'raw census size')
         for key_r, exp_u in expected_raw.items():
-            check(first_strength(small[key_r]) == exp_u, f'Table 1 first strength {key_r}')
+            check(first_strength(small[key_r]) == exp_u, f'Raw first strength {key_r}')
         check(inventory(small[6, 2], 9) == F(8399, 7280) and inventory(small[6, 2], 10) <= 1, 'six-point threshold')
         check(inventory(small[7, 4]) == F(145, 52) and inventory(small[9, 7]) == F(2179, 208), 'affine raw sums')
-        ok, small_map, containers = finite_budgets(exact, profiles)
+        ok, small_map, parents = finite_budgets(exact, profiles)
         low_rank = low_rank_budgets(small)
         jordan = [jordan_discount(b) for b in range(5, 19)]
         check(jordan == [4, 8, 14, 12, 18, 18, 27, 28, 37, 38, 48, 50, 62, 66], 'Jordan matching bounds')
         n_adv = adversarial_psd()
         n_sym = symmetric_psd(profiles)
         print(f'[Stage 1] Raw census: {len(failed)}/188 actions in b=5..32 exceed T_3=1 (66/66 first strengths verified); '
-              f'2496/2496 in b=33..450 pass T_3<=1; b>=451 tail certified; 15/15 inclusion families verified')
+              f'2496/2496 in b=33..450 pass T_3<1; b>=451 tail certified; subgroup and stabilizer reductions checked')
         print(f'[Stage 1] Low-rank thresholds: {low_rank}; Jordan b=5..18 max={max(jordan)}; '
               f'PSD instances: {n_adv} direct + {n_sym} structured')
-        return ok, small_map, containers, profiles, n_adv + n_sym
+        return ok, small_map, parents, profiles, n_adv + n_sym
     return run_census(alg_hists, alg_profiles)
 
 
-# ============================================================================
-# Stage 2: Higher-arity (a=4,5) and degree 16,24 (a=2,3) exact closures (14/14)
-# ============================================================================
-def stage_higher_arity_and_deg16_24(certified_profiles):
+# Residual actions: degree, PrimGrp ID, successive orbit sizes, base (one-based).
+BASE_DATA = '''
+5 3 5 4 1 2
+6 2 6 5 4 1 2 3
+7 4 7 6 1 2
+8 3 8 7 6 4 1 2 3 5
+8 5 8 7 6 1 2 3
+9 7 9 8 6 1 2 4
+9 9 9 8 7 3 1 2 3 4
+10 7 10 9 8 2 1 2 3 4
+11 5 11 10 6 1 2 3
+12 2 12 11 10 9 8 1 2 3 4 5
+12 4 12 11 10 1 2 3
+13 7 13 12 9 4 1 2 3 6
+14 2 14 13 12 1 2 3
+15 1 15 14 12 1 2 4
+16 11 16 15 14 12 8 1 2 3 5 9
+17 8 17 16 15 4 1 2 3 4
+21 7 21 20 16 9 2 1 2 3 4 5
+22 2 22 21 20 16 6 1 2 3 5 8
+24 1 24 23 22 21 20 16 3 1 2 3 4 5 7 6
+32 3 32 31 30 28 24 16 1 2 3 5 9 17
+'''
+
+def stage_residual(small, profiles, parents, ok):
+    chains = {}
+    for row in BASE_DATA.strip().splitlines():
+        b,i,*numbers = map(int,row.split())
+        h = len(numbers)//2
+        indices, base = tuple(numbers[:h]), numbers[h:]
+        top_check(indices[:2]==(b,b-1) and len(base)==len(set(base))==h and
+                  all(1<=t<=b for t in base) and all(2<=k<=b for k in indices) and
+                  prod(indices)==sum(small[b,i].values()), "base record")
+        chains[b,i] = indices
+    needed = {(b,i,a) for b,i in small if (b,i) not in parents
+              for a in range(2,10) if (b,i,a) not in ok}
+    top_check(set(chains)=={(b,i) for b,i,a in needed}, "residual list")
+    print("[Bases] arities by action", {k:[a for a in range(2,10) if (*k,a) in needed]
+                                       for k in chains}, flush=True)
+
+    def check(condition, message):
+        if not condition:
+            raise RuntimeError(message)
 
 
+    def ceilq(x):
+        return -(-x.numerator // x.denominator)
+
+
+    def up_power(x, exponent):
+        x, exponent = F(x), F(exponent)
+        check(x >= 0 and exponent >= 0, "power domain")
+        if not exponent:
+            return F(1)
+        if not x or exponent.denominator == 1:
+            return x ** exponent.numerator
+        grid = 1 << 24
+        n, d = exponent.numerator, exponent.denominator
+        top, bot = x.numerator**n * grid**d, x.denominator**n
+        v = top // bot
+        if d == 2:
+            k = isqrt(v)
+        else:
+            lo, hi = 0, 1 << ((v.bit_length()+d-1)//d)
+            while hi-lo > 1:
+                mid = (hi+lo)//2
+                if mid**d <= v:
+                    lo = mid
+                else:
+                    hi = mid
+            k = hi if hi**d <= v else lo
+        return F(k + (k**d * bot < top), grid)
+
+
+    # Log enclosures in integer units. Each increment bounds log(1+1/k).
+    LOG_UNIT = 1 << 40
+    MANTISSA = 1 << 15
+
+
+    @lru_cache(None)
+    def log_tables():
+        low, high = [0], [0]
+        for k in range(MANTISSA, 2*MANTISSA):
+            low.append(low[-1] + LOG_UNIT*(2*k-1)//(2*k*k))
+            high.append(high[-1] + (LOG_UNIT+k-1)//k)
+        return low, high
+
+
+    def logs(x):
+        x = F(x)
+        p, q = x.numerator, x.denominator
+        check(p > 0, "log domain")
+        e = p.bit_length()-q.bit_length()
+        if e >= 0:
+            q <<= e
+        else:
+            p <<= -e
+        if p < q:
+            p *= 2
+            e -= 1
+        k, rem = divmod((p-q)*MANTISSA, q)
+        low, high = log_tables()
+        l2, h2 = low[-1], high[-1]
+        return (low[k] + e*(l2 if e >= 0 else h2),
+                high[k+bool(rem)] + e*(h2 if e >= 0 else l2))
+
+
+    def exp_up(bound):
+        # Find a dyadic number whose certified lower log exceeds bound (in log units).
+        scale = 1 << 18
+        lo, hi = 0, scale
+        while logs(F(hi,scale))[0] < bound:
+            hi *= 2
+        while hi-lo > 1:
+            m = (hi+lo)//2
+            if logs(F(m,scale))[0] >= bound:
+                hi = m
+            else:
+                lo = m
+        return F(hi,scale)
+
+
+    ROW_MESH = 192
+
+
+    # Columns are 2000 lambda, 20 d_*, first mesh index, curvature bound.
+    parameters = {2:(2000,18,45,16), 3:(1817,16,35,16), 4:(1632,15,28,24),
+                  5:(1472,15,24,24), 6:(1338,12,21,48), 7:(1220,12,18,48),
+                  8:(1120,12,17,48), 9:(1040,12,15,48)}
+
+    @lru_cache(None)
+    def bin_minimum(a,j):
+        lam, center, first, curvature = parameters[a]
+        anchor = F(center,20)
+        ell = F(lam*(ROW_MESH+j),2000*ROW_MESH)
+        def at(d):
+            return (logs(d+ell)[0]+d*d/ell*logs(1+ell/d)[0]
+                    -2*LOG_UNIT*(d-anchor)/(1+anchor))
+        return min(at(F(k,64)) for k in range(first,65))-F(curvature*LOG_UNIT,8*64**2)
+
+    @lru_cache(None)
+    def angular_rows(a,b):
+        n = a*b
+        lam, center, first, curvature = parameters[a]
+        d, ell, anchor = F(first,64), F(lam,2000), F(center,20)
+        check(factorial(a)**2*ell**a<=a**a and factorial(a)*d**a<=1,"frame and domain")
+        check(2/d+2/(d+ell)+(1+ell)/(d+ell)**2<=curvature, "curvature")
+        c = (F(logs(factorial(2*n-1)//factorial(n-1))[0],n)
+             -LOG_UNIT*sum(F(1,k) for k in range(1,n))-2*logs(1+anchor)[1])
+        out = []
+        for j in range((b-1)*ROW_MESH):
+            low = n*(c+bin_minimum(a,j))
+            out.append((F(j+1,ROW_MESH),low.numerator//low.denominator))
+        return out
+
+    @lru_cache(None)
+    def base_envelope(a,key,z):
+        b = key[0]
+        alphas = [F(k-1,b-1) for k in chains[key]]
+        data = [(logs(prod(1+alpha*(z+s-1) for alpha in alphas))[1],lo)
+                for s,lo in angular_rows(a,b)]
+        return [(r,max(100*v-r*l for v,l in data)) for r in range(0,81,2)]
+
+    def convex_cap(s, power):
+        k = s.numerator//s.denominator
+        return k + (s-k)**power
+
+
+    def row_cap(a,b,U):
+        """Log majorization from products of the largest entries in each row."""
+        eu = F(27183,10000)
+        check(sum(F(1,factorial(i)) for i in range(10))+F(11,10*factorial(10)) < eu,
+              "exponential enclosure")
+        prev,values = F(1),[]
+        for d in range(1,b):
+            k = d+1
+            c = F(1+a*d)
+            if k>=3:
+                harm = sum(F(1,i) for i in range(1,a))
+                projected = F(factorial(a*k+a-1),factorial(a-1)*factorial(a)**k)
+                c = max(c,projected/up_power(eu,a*k*harm))
+            now = min(prev,min(F(1),(U-1)/a)*prev,U/c)
+            values.append(now/prev)
+            prev = now
+        return sum(values)
+
+
+    @lru_cache(None)
+    def energy_grid(a,b):
+        return [(ceilq(convex_cap(s,a)*LOG_UNIT),lo) for s,lo in angular_rows(a,b)]
+
+
+    def mean_energy(a,b,U,logU):
+        H = row_cap(a,b,U)
+        best = H
+        rounded = ceilq(H*LOG_UNIT)
+        for r in (12,16,20,22,24,26,30,36,40):
+            excess = max(100*min(rounded,d)-r*lo for d,lo in energy_grid(a,b))
+            best = min(best,F(r*logU+excess,100*LOG_UNIT))
+        return best
+
+
+    def matching_ratio(a,U,size):
+        best = F(0)
+        for j in range(size+1):
+            if (1+a)**j > U:
+                continue
+            for h in range(size+1-j):
+                t = min(F(1),(up_power(U/(1+a)**j,F(1,h))-1)/a) if h else F(0)
+                total = j+h*t
+                if total:
+                    val = comb(j,2)+j*h*t+comb(h,2)*t*t
+                    best = max(best,val/total)
+        return best
+
+
+    def interval_bound(a,key,U,profile):
+        """Upper bound for the nonidentity sum, valid up to U."""
+        b,h = key[0],len(chains[key])
+        caps = {}
+        for t in profile:
+            rank = sum(j//2 for j in t)
+            exponent = F(sum(t),2) if t[0]==t[-1] else F(rank)
+            caps[t] = min(F(1),up_power((up_power(U,F(1,rank))-1)/a,exponent))
+            if t[0]==t[-1]==3:
+                coeff = F(72*a,25) if a<=6 else F(14*a,5)
+                caps[t] = min(caps[t], ((up_power(U,F(1,len(t)))-1)/coeff)**len(t))
+        limits = {t:profile[t]*caps[t] for t in profile}
+        hi = logs(U)[1]
+        if key==(8,3):
+            k = matching_ratio(a,U,4)
+            limits[2,2] = min(limits[2,2],4*k*mean_energy(a,b,U,hi),
+                               7*k*(U-1)/(a+a*a*k))
+        best = sum(limits.values())
+        exponent = 1-F(2*h,a*b)
+        check(exponent>=0, "base exponent")
+        for z in (F(1,2),F(3,4),F(1)):
+            rhs = exp_up(F(min(r*hi+c for r,c in base_envelope(a,key,z)),100))-z**h
+            check(rhs>=0,"identity charge")
+            charges = {t:1/(up_power(1/z,F(h*(b-sum(t)),b))*
+                            up_power(caps[t],exponent)) for t in profile}
+            mass = F(0)
+            for t in sorted(profile,key=charges.get):
+                take = min(limits[t],rhs/charges[t])
+                mass += take
+                rhs -= take*charges[t]
+            best = min(best,mass)
+        return best
+
+    def cover(a,key):
+        """Strict upper bounds off the identity for R>1, including endpoints."""
+        profile = {t:n for t,n in profiles[key].items() if t}
+        check(2*len(chains[key])<=a*key[0], "large-R exponent")
+        env = base_envelope(a,key,F(1))
+        if (a,key)==(2,(6,2)):
+            check(dict(env)[40]<60*logs(F(25,2))[0],"PGL threshold")
+            check(matching_ratio(2,F(25,2),3)<=F(2,3),"three-edge ratio")
+            return F(25,2),40,0
+        start = 2
+        while not any(c < (100-r)*logs(start)[0] for r,c in env):
+            start += 1
+            check(start<10000,"large-R threshold")
+        slope = next(r for r,c in env if c < (100-r)*logs(start)[0])
+        t0 = F(1,32)
+        near = F(0)
+        for t,n in profile.items():
+            rank = sum(j//2 for j in t)
+            check(rank>=2,"cycle rank")
+            near += n*(t0/(a*rank))**rank
+        check(near<t0,"initial interval")
+        def visit(left,right,depth):
+            if interval_bound(a,key,right,profile)<left-1:
+                return 1
+            check(depth<20,f"uncovered {a} {key} [{left},{right}]")
+            middle = (left+right)/2
+            return visit(left,middle,depth+1)+visit(middle,right,depth+1)
+        return start,slope,visit(1+t0,F(start),0)
+
+    leaves = 0
+    for b,i,a in sorted(needed):
+        start,r,n = cover(a,(b,i))
+        print(f"[Base] {b}.{i} a={a} start={start} slope={r}/100 leaves={n}", flush=True)
+        leaves += n
+    print(f"[Bases] {len(chains)} actions, {len(needed)} cases, {leaves} leaves")
+    top_check((len(chains),len(needed),leaves)==(20,55,524), "interval totals")
+    return needed
+
+
+# Six points: verify the incidence identities and all rounded constants.
+
+def six_points(elements, cycle_type):
+    check = top_check
+    p = [F(i,1000) for i in (1000,1000,1000,912,732,615)]
+    for m in range(1,6):
+        check((1+max(p[m],1-p[m]))**m<=1+2*m, "color law")
+    for t,low in zip([(2,),(2,2),(2,2,2),(3,),(4,),(5,),(6,)],
+                     (770,588,437,660,568,485,410)):
+        total = F(0)
+        for w in permutations(p):
+            v, pos = F(1), 0
+            for d in t:
+                part = w[pos:pos+d]
+                pos += d
+                v *= prod(part)+prod(1-x for x in part)
+            total += v
+        check(total>=720*F(low,1000),f"color coefficient {t} {total/720}")
+
+    def edges(g):
+        return frozenset(tuple(sorted((i,j))) for i,j in enumerate(g) if i!=j)
+    def matchings(g,k):
+        return [frozenset(M) for M in combinations(edges(g),k) if len(set().union(*M))==2*k]
+    match = {frozenset({(t,5)}|{tuple(sorted(((t-j)%5,(t+j)%5))) for j in (1,2)})
+             for t in range(5)}
+    check(len(set().union(*match))==15,"one-factorization")
+    all3 = {frozenset(M) for M in combinations(combinations(range(6),2),3)
+            if len(set().union(*M))==6}
+    A = {frozenset(M) for J in match for M in combinations(J,2)}
+    C = all3-match
+    B = {frozenset(M) for J in C for M in combinations(J,2)}
+    check((len(A),len(B),len(C))==(15,30,10) and not A&B,"matching partition")
+    G = list(elements(6,2))
+    types = Counter(cycle_type(g) for g in G)
+    check(types=={():1,(2,2):15,(2,2,2):10,(4,):30,(5,):24,(6,):20,(3,3):20},"PGL types")
+    for t,targets in [((2,2),A),((2,2,2),C)]:
+        check(Counter(edges(g) for g in G if cycle_type(g)==t)==Counter(targets),"involutions")
+    for j,mult in [(4,2),(5,4)]:
+        incidence = Counter(M for g in G if cycle_type(g)==(j,) for M in matchings(g,2))
+        check(incidence==Counter({M:mult for M in B}),"short cycles")
+    long = Counter(edges(g) for g in G if cycle_type(g)==(6,))
+    check(long==Counter({J|K:2 for J,K in combinations(match,2)}),"alternating 6-cycles")
+    parts = Counter(frozenset((0,g[0],g[g[0]])) for g in G if cycle_type(g)==(3,3))
+    check(len(parts)==10 and set(parts.values())=={2},"paired triangles")
+    check(F(25,2)<=(1+2*F(2,3))**3,"matching product")
+    for m,ub,uc in [(F(1),412,481),(F(5,4),0,351)]:
+        coeff = (1-F(568,1000)*m+F(4,5)*(1-F(485,1000)*m)+
+                 F(2,9)*(1-F(437,1000)*m)-F(588,1000)*m)
+        check(coeff<=F(ub,1000) and 1-m*(F(410,1000)+F(437,4000))<=F(uc,1000),"linear bounds")
+    check(412*F(9,2)/3+481*F(9,2)**2/108<770,"small mass")
+    for cutoff,mult in [(F(9,2),F(1,3)),(F(6),F(16,27))]:
+        check(F(23,8)+cutoff*(-F(77,80)+F(265,1000)*F(2,3)+F(351,1000)*mult)<0,"large mass")
+    # These generators preserve the distinguished one-factorization.
+    for g in G:
+        image = {frozenset(tuple(sorted((g[i],g[j]))) for i,j in J) for J in match}
+        check(image==match,"PGL invariant matchings")
+    print("[Six points] color law, incidence counts and scalar bounds passed")
+
+
+def structured_examples(profiles):
     def need(condition, reason):
         if not condition:
             raise RuntimeError(reason)
@@ -2984,636 +2618,15 @@ def stage_higher_arity_and_deg16_24(certified_profiles):
         raise RuntimeError("integer root iteration bound")
 
 
-    def up(x):
-        return F(ceilq(x*GRID), GRID)
-
-
-    def down(x):
-        return -up(-x)
-
-
-    @lru_cache(16000)
-    def power(x, p, q=1):
-        if p == 0:
-            return ONE
-        x = F(x)
-        need(x >= 0 and p > 0 and q > 0, "power domain")
-        e = F(p, q)
-        p, q = e.numerator, e.denominator
-        return F(nth(ceilq(x**p * GRID**q), q), GRID)
-
-
-    PROFILES = {}
     ORDERS = {6:120, 7:168, 8:1344, 9:1512, 11:7920, 12:95040,
               16:322560, 24:244823040}
-    TRANS = {6:3, 7:2, 8:3, 9:3, 11:4, 12:5, 16:3, 24:5}
-    CHAINS = {6:(6,5,4), 7:(7,6,4), 8:(8,7,6,4), 9:(9,8,7,3),
-              11:(11,10,9,8), 12:(12,11,10,9,8), 16:(16,15,14,12,8)}
     TARGETS = [(5,b) for b in (8,9,11,12)] + [(4,b) for b in (6,7,8,9,11,12)] + [
         (a,b) for b in (16,24) for a in (3,2)]
 
 
-    def spectrum_boxes(a, denominator):
-        """Lower grid endpoints of sorted trace-a spectra (closed boxes)."""
-        def visit(prefix, start, remaining):
-            if len(prefix) == a-1:
-                for n in range(max(start, remaining-a, 0), remaining+1):
-                    yield prefix+(n,)
-                return
-            for n in range(start, remaining//(a-len(prefix))+1):
-                yield from visit(prefix+(n,),n,remaining-n)
-        return visit((),0,a*denominator)
-
-
-    @lru_cache(None)
-    def spectral_losses(a):
-        # Keep the ratio for every k on a fixed lower dyadic grid.
-        last = {3:24,4:12,5:12}[a]
-        unit = 1 << 28
-        cll = F(factorial(a)**2, a**a)
-        best = [10**30]*(last+1)
-        den = 6
-        for box in spectrum_boxes(a,den):
-            variance = sum(max(n-den,den-1-n,0)**2 for n in box)
-            pair_mass = F(variance,2*den**2)
-            pivot = 1+pair_mass*{3:F(2,3), 4:F(1,3), 5:F(3,10)}[a]
-            cell = [0]*(last+1)
-            for t in (1,2,3,4,6,8,12,16,24):
-                # delta=t/24, with denominator 24 also for box endpoints.
-                floor_spec = [4*n for n in box]
-                determinant = F(prod(max(t,n) for n in floor_spec),24**a)
-                mean = 1+F(sum(max(0,t-n) for n in floor_spec),24*a)
-                start = determinant/mean**a * max(ONE, cll*(1+pair_mass)**2/pivot**2)
-                rate = pivot/mean**a
-                value = int(start*unit)
-                for k in range(1,last+1):
-                    value = value*rate.numerator//rate.denominator
-                    cell[k] = max(cell[k],value)
-            for k in range(2,last+1):
-                best[k] = min(best[k],cell[k])
-        return [F(n,unit) for n in best]
-
-
-    @lru_cache(None)
-    def four_spectrum():
-        # Sorted, trace-four eigenvalues. All endpoints are integers in units 1/D.
-        D=768
-        target=F(11,10)
-        accepted=0
-        visited=0
-        def visit(low,high):
-            nonlocal accepted,visited
-            visited+=1
-            need(visited<=500000,"spectral subdivision limit")
-            # Each individual tightening contains the original feasible points.
-            low=tuple(max(x,4*D-sum(high)+y) for x,y in zip(low,high))
-            high=tuple(min(y,4*D-sum(low)+x) for x,y in zip(low,high))
-            low=tuple(max(low[:i+1]) for i in range(4))
-            high=tuple(min(high[i:]) for i in range(4))
-            if any(l>h for l,h in zip(low,high)) or sum(low)>4*D or sum(high)<4*D:
-                return
-            S=F(sum(max(l-D,D-h,0)**2 for l,h in zip(low,high)),2*D**2)
-            P=1+S/3
-            self_gain=F(9,4)*(1+S)**2
-            wanted=set(range(3,9))
-            for t in (8,12,6,4,10,16,3,2,14,18,20,24,32,48,1):
-                delta=t*(D//48)
-                det=F(prod(max(x,delta) for x in low),D**4)
-                mean=1+F(sum(max(0,delta-x) for x in low),4*D)
-                factor=det*max(P*P,self_gain)
-                mean4=mean**4
-                wanted={k for k in wanted if factor*P**(k-2)<target*mean4**(k+1)}
-                if not wanted:
-                    accepted+=1
-                    return
-            i=max(range(4),key=lambda j:high[j]-low[j])
-            mid=(low[i]+high[i])//2
-            need(low[i]<mid<high[i],"four-dimensional spectral precision")
-            visit(low,high[:i]+(mid,)+high[i+1:])
-            visit(low[:i]+(mid,)+low[i+1:],high)
-        for n in spectrum_boxes(4,6):
-            low=tuple(i*(D//6) for i in n)
-            high=tuple(i+D//6 for i in low)
-            visit(low,high)
-        return target,accepted,visited
-
-
-    @lru_cache(None)
-    def constants(a,b):
-        # Rank-a tilted Gaussian, with a uniform analytic clipping estimate.
-        ehi = F(27183,10000)
-        harmonic = sum(F(1,j) for j in range(1,a))
-        costs = [ONE,ONE]
-        for d in range(2,b):
-            k=d+1
-            m=a*k
-            angular=F(factorial(m+a-1),factorial(a-1))/power(ehi,(m*harmonic).numerator,(m*harmonic).denominator)
-            if a==2:
-                # The exact two-dimensional clipped estimate in the supplied result.
-                s=F(k,k+1)**2
-                need((1-s)*(1+s)**k>=1 and 2**(k+2)*(m+1)**(m+1)>=(m+2)**(m+2),
-                     "two-plane endpoint")
-                C=angular
-            else:
-                c=F(factorial(a)**2,a**a)
-                # Coherent-state evaluation and a regularized angular metric.
-                delta=F(a-1,m+1)
-                loss=max(spectral_losses(a)[k],F(1,comb(m+a-1,a-1)),
-                         delta**(a-1)*(a+delta)/(1+delta)**(m+a))
-                if a==4 and 3<=k<=8:
-                    loss=max(loss,four_spectrum()[0])
-                C=angular*max(F(1,factorial(a)**k),loss/c**k)
-            costs.append(max(ONE,F(C.numerator//C.denominator)))
-        return costs
-
-
-    def row_prefix(b,a,U,cap=ONE):
-        ymax=min(cap,(U-1)/a)
-        V=[ONE]
-        for d in range(1,b):
-            cand=V[-1]*ymax
-            if d>=2:
-                cand=min(cand,U/constants(a,b)[d],(U-1)/(a*d))
-            V.append(cand)
-        return V
-
-
-    def row_vector(V):
-        return sorted((min(ONE,power(v/u,1,16)) for v,u in zip(V[1:],V)),reverse=True)
-
-
-    def triangle_parameters(a):
-        for k in (F(3,2),2,F(5,2),3,4,6,8,12,16):
-            t=F(2*a)/(k*(k+2))
-            if t<=1:
-                yield a*(1-t),t*k,t*k*k
-
-
-    SCALE=1<<18
-    MESH=256
-    EXPONENTS=tuple(range(1,25))
-
-
-    @lru_cache(None)
-    def tile_constants(a):
-        shapes=tuple(triangle_parameters(a))
-        table=[[] for _ in range(25)]
-        for idx in range(MESH):
-            t=F(idx,MESH)
-            x=t*t
-            pair=1+a*x
-            path=max([pair,1+2*a*x*x]+[1+max((w+u)*x,2*u*x+v*x*x) for w,u,v in shapes])
-            tri=max([1+a*x+2*a*x*x]+[1+(w+2*u)*x+v*x*x for w,u,v in shapes])
-            four=closed4=ONE
-            if a==2:
-                z=F(6,5)*x
-                path=max(path,12*x*x,(1+z)**2+F(5,3)*z*z)
-                tri=max(tri,12*x*x,(1+z)**2+F(5,3)*(t+z)**2)
-                four=pair_four(t,False)
-                closed4=pair_four(t,True)
-            options=tuple((j,int(v*SCALE)) for j,v in ((2,pair),(3,path),(4,four)))
-            line=[SCALE]
-            for j in range(1,25):
-                best=max([line[-1]]+[line[j-l]*v//SCALE for l,v in options if l<=j])
-                line.append(best)
-                table[j].append(max(best,int(SCALE*tri) if j==3 else 0,
-                                    int(SCALE*closed4) if j==4 else 0))
-        result={}
-        wanted={j for a0,b in TARGETS if a==a0 for t in PROFILES[b] for j in t}
-        for j in sorted(wanted):
-            vals=[v**8 for v in table[j]]
-            cs=[]
-            for p in EXPONENTS:
-                K=MESH**(j*p)
-                value=min(v*K//(i+1)**(j*p) for i,v in enumerate(vals))
-                z=nth(value,8)
-                cs.append(F(z-(z**8>value),SCALE))
-            result[j]=cs
-        return result
-
-
-    def pair_four(t,closed):
-        W=[[ONE if i==j else t if abs(i-j)==1 or (closed and abs(i-j)==3) else F(0)
-            for j in range(4)] for i in range(4)]
-        ans=ONE
-        for i in (0,1):
-            J=[j for j in range(4) if j!=i]
-            S=[[W[j][k]+F(10,11)*W[j][i]*W[i][k] for k in J] for j in J]
-            d,e,f=S[0][0],S[1][1],S[2][2]
-            x,y,z=S[0][1],S[0][2],S[1][2]
-            ans=max(ans,d*e*f+d*z*z+e*y*y+f*x*x+2*x*y*z+F(2,3)*max(d*z*z,e*y*y,f*x*x))
-        return ans
-
-
-    @lru_cache(None)
-    def type_constants(a,t):
-        return tuple(prod(col) for col in zip(*(tile_constants(a)[j] for j in t)))
-
-
-    def individual(a,t,U):
-        s=sum(t)
-        r=sum(j//2 for j in t)
-        q=(power(U,1,r)-1)/a
-        N=min(ONE,power(q,s if len(set(t))==1 else 2*r,2))
-        for p,c in zip(EXPONENTS,type_constants(a,t)):
-            if U<c and (U/c)**8<N**p:
-                N=min(N,power(U/c,8,p))
-        return N
-
-
-    def powers_on_row(root,n,d):
-        return [min(ONE,power(y,n,d)) for y in root]
-
-
-    def walk(b,j,root,n):
-        # root is the sorted 16th root of the prefix ratios;
-        # n/(16*d) is the desired edge exponent on a d-step path.
-        length=min(j-1,TRANS[b]-1)
-        if b in (8,16) and j>4:
-            length=max(length,3)
-        if b==16 and (j>8 or j in (5,8)):
-            length=max(length,4)
-        best=ONE
-        for d in range(1,length+1):
-            y=powers_on_row(root,n,d)
-            total=sum(y)
-            val=sum(z*(total-z)**(d-1) for z in y)/prod(range(b-d,b))
-            if b in (8,16) and d>=3:
-                val*=F(b-3,b-4)
-            if b==16 and d==4:
-                val*=F(b-4,b-8)
-            best=min(best,val)
-        return best
-
-
-    def row_upper(b,s,t,N,root,memo):
-        best=N
-        for idx in (1,2,3,4):
-            term=ONE
-            for j,mult in Counter(t).items():
-                key=(j,2*idx*s)
-                if key not in memo:
-                    memo[key]=walk(b,j,root,2*idx*s)
-                term*=memo[key]**(j*mult)
-            best=min(best,power(term,1,s)*power(N,4-idx,4))
-        return best
-
-
-    def pack(bounds,charges):
-        left=ONE
-        result=F(0)
-        for c,u in sorted(zip(charges,bounds)):
-            z=min(u,left/c)
-            result+=z
-            left-=c*z
-            if not left:
-                break
-        return result
-
-
-    @lru_cache(2048)
-    def logratio(U, a):
-        scale = 256
-        rhs = U**scale
-        low, high = 0, scale * (ceilq(U).bit_length()+1)
-        for _ in range(high.bit_length()+1):
-            if low >= high:
-                break
-            mid = (low+high)//2
-            if (1+a)**mid >= rhs:
-                high = mid
-            else:
-                low = mid+1
-        need(low == high and (1+a)**high >= rhs, "logarithm enclosure")
-        return F(high,scale)
-
-
-    def base_upper(b,a,U,root,ts,Ns,bounds,budget):
-        result=sum(bounds)
-        if result <= budget or b not in CHAINS:
-            return result
-        h=len(CHAINS[b])
-        alphas=[F(k-1,b-1) for k in CHAINS[b]]
-        for p in (F(1,4),F(1,2),F(3,4),ONE,F(b,2*h)):
-            if 2*p*h>b:
-                continue
-            D=sum(powers_on_row(root,16*p.numerator,p.denominator))
-            occupancy=[]
-            for t in ts:
-                beta=min(F(j//2,j) for j in t)
-                exponent=min(p,ONE)
-                occupancy.append(power(min(ONE,logratio(U,a)/(beta*sum(t))),
-                                       exponent.numerator,exponent.denominator))
-            for z in (F(1,2), F(3,4),ONE,F(1,4),F(1,8),F(2,5),F(3,5),F(4,5),F(5,4)):
-
-                ident=z**h/prod(z+l*D for l in alphas)
-                if ident>=1:
-                    continue
-                cs=[]
-                for t,N,occ in zip(ts,Ns,occupancy):
-                    s=sum(t);f=b-s
-                    av=(f*z+s*occ)/b
-                    den=prod(l*(z+D)+(1-l)*av for l in alphas)
-                    # Inverse powers are rounded in the correct direction.
-                    e=1-2*p*h/b
-                    cost=den*(1-ident)*power(N,e.numerator,e.denominator)*power(1/z,h*f,b)
-                    cs.append(1/cost)
-                result=min(result,pack(bounds,cs))
-                if result <= budget:
-                    return result
-        return result
-
-
-
-    def elementary_cap(k,r,a,U,cap=ONE):
-        """Supremum of e_r with z_i in [0,1] and product(1+a*z_i)<=U."""
-        best=F(0)
-        for j in range(k+1):
-            remaining=U/(1+a*cap)**j
-            if remaining<1:
-                break
-            for h in range(k-j+1):
-                t=min(cap,(power(remaining,1,h)-1)/a) if h else F(0)
-                val=sum(comb(j,l)*comb(h,r-l)*cap**l*t**(r-l)
-                        for l in range(min(j,r)+1) if r-l<=h)
-                best=max(best,val)
-        return best
-
-
-    def cycles(g):
-        seen=set()
-        result=[]
-        for i in range(len(g)):
-            if i in seen:
-                continue
-            c=[]
-            while i not in seen:
-                c.append(i)
-                seen.add(i)
-                i=g[i]
-            if len(c)>1:
-                result.append(c)
-        return result
-
-
-    def generators(b):
-        if b==6:
-            return [bytes((1,2,3,4,0,5)),bytes((5,4,2,3,1,0)),bytes((0,2,4,1,3,5))]
-        strings={
-            7:'03010200040605 02000106030504',
-            8:'0100030205040706 0203000106070405 0405060700010203 0002040603010705 0001040502030607',
-            9:'010203040506000708 000204060103050708 070306010504020008 000605040302010807',
-            11:'09070a0306050401080002 030a020604000507010809',
-            12:('010200040503070806090a0b 000306020508010407090a0b 000804050106070302090a0b '
-                '090102060504030807000a0b 0001020708060503040a090b 000102060708030405090b0a')}
-        return [bytes.fromhex(w) for w in strings[b].split()]
-
-
-    def matching_key(edges):
-        return tuple(sorted(tuple(sorted(e)) for e in edges))
-
-
-    def full_matchings(vs):
-        if len(vs)<=1:
-            yield ()
-            return
-        if len(vs)%2:
-            for i in vs:
-                yield from full_matchings(tuple(j for j in vs if j!=i))
-            return
-        for j in vs[1:]:
-            for rest in full_matchings(tuple(v for v in vs[1:] if v!=j)):
-                yield ((vs[0],j),)+rest
-
-
-    @lru_cache(None)
-    def small_group(b):
-        gen=generators(b)
-        identity=bytes(range(b))
-        todo=[identity]
-        seen={identity}
-        maps=[bytes.maketrans(identity,g) for g in gen]
-        for g in todo:
-            for tr in maps:
-                h=g.translate(tr)
-                if h not in seen:
-                    seen.add(h)
-                    todo.append(h)
-                    need(len(todo)<=ORDERS[b], "group closure")
-        need(len(todo)==ORDERS[b],"small group order")
-        return todo
-
-
-    @lru_cache(None)
-    def small_demands(b):
-        todo=small_group(b)
-        owner={}
-        def identify(key):
-            if key not in owner:
-                orbit={matching_key((h[i],h[j]) for i,j in key) for h in todo}
-                owner.update(dict.fromkeys(orbit,min(orbit)))
-            return owner[key]
-        caps=Counter()
-        for M in full_matchings(tuple(range(b))):
-            seen_sub=Counter(identify(matching_key(N)) for r in range(1,len(M)+1)
-                             for N in combinations(M,r))
-            for n,count in seen_sub.items():
-                caps[n]=max(caps[n],count)
-        data={}
-        hist=Counter()
-        for g in todo[1:]:
-            cs=cycles(g)
-            typ=tuple(sorted(map(len,cs)))
-            hist[typ]+=1
-            options=[]
-            for c in cs:
-                j=len(c)
-                options.append([[(c[(s+i)%j],c[(s+i+1)%j]) for i in range(0,j-1,2)]
-                                for s in range(j if j%2 else min(2,j-1))])
-            mass=F(1,prod(map(len,options)))
-            for choice in product(*options):
-                key=identify(matching_key(edge for chunk in choice for edge in chunk))
-                data.setdefault(typ,Counter())[caps[key]]+=mass
-        need(hist==PROFILES[b],"small group cycle inventory")
-        return data
-
-
-    def sharpen(b,a,U,ts,Ns,bounds,root,cap=ONE):
-        k=b//2
-        if b<=8:
-            data=small_demands(b)
-            er={}
-            for i,(t,N) in enumerate(zip(ts,Ns)):
-                s=sum(t)
-                r=sum(j//2 for j in t)
-                if r not in er:
-                    er[r]=elementary_cap(k,r,a,U,cap)
-                single=min(cap,(power(U,1,r)-1)/a)**r
-                cost=sum(count*min(single,er[r]/z) for z,count in data[t].items())
-                if len(set(t))==1:
-                    cost*=power(N,s-2*r,s)
-                bounds[i]=min(bounds[i],cost)
-        if TRANS[b]>=4:
-            for i,(t,N) in enumerate(zip(ts,Ns)):
-                s=sum(t)
-                if s<6:
-                    continue
-                for p in (F(1,2),ONE,F(3,2),F(2),F(s,4)):
-                    if 4*p>s:
-                        continue
-                    y=powers_on_row(root,16*p.numerator,p.denominator)
-                    D=sum(y)
-                    q=((b-4)*D*D+2*sum(z*z for z in y))/((b-1)*(b-2)*(b-3))
-                    e=1-4*p/s
-                    bounds[i]=min(bounds[i],PROFILES[b][t]*q*power(N,e.numerator,e.denominator))
-
-
-    def interval(b,a,U,budget=F(0)):
-        V=row_prefix(b,a,U)
-        root=row_vector(V)
-        ts=tuple(PROFILES[b])
-        memo={}
-        Ns=[individual(a,t,U) for t in ts]
-        bounds=[PROFILES[b][t]*row_upper(b,sum(t),t,N,root,memo) for t,N in zip(ts,Ns)]
-        sharpen(b,a,U,ts,Ns,bounds,root)
-        return base_upper(b,a,U,root,ts,Ns,bounds,budget)
-
-
-    def affine_sixteen_inventory():
-        hist=Counter()
-        for p in range(1,16):
-            for q in range(1,16):
-                if q==p:
-                    continue
-                plane=[0,p,q,p^q]
-                for r in range(1,16):
-                    if r in plane:
-                        continue
-                    space=plane+[r^x for x in plane]
-                    for s in range(1,16):
-                        if s in space:
-                            continue
-                        lin=space+[s^x for x in space]
-                        for offset in range(16):
-                            g=tuple(x^offset for x in lin)
-                            hist[tuple(sorted(map(len,cycles(g))))]+=1
-        return hist
-
-
-    def streamed_inventory(b):
-        identity=bytes(range(b))
-        def table(g):
-            return bytes.maketrans(identity,g)
-        def inverse(g):
-            inv=bytearray(b)
-            for i,j in enumerate(g):
-                inv[j]=i
-            return bytes(inv)
-        gens=generators(b)
-        levels=[]
-        for expected in CHAINS[b]:
-            for point in range(b):
-                trans={point:identity}
-                queue=[point]
-                maps=[table(g) for g in gens]
-                for j in queue:
-                    for g,mapping in zip(gens,maps):
-                        k=g[j]
-                        if k not in trans:
-                            trans[k]=trans[j].translate(mapping)
-                            queue.append(k)
-                if len(trans)==expected:
-                    break
-            else:
-                raise RuntimeError("base orbit size")
-            inv={j:table(inverse(g)) for j,g in trans.items()}
-            gens=sorted({t.translate(mapping).translate(inv[g[j]])
-                         for j,t in trans.items() for g,mapping in zip(gens,maps)}-{identity})
-            levels.append(tuple(table(h) for h in trans.values()))
-        need(not gens,"base pointwise stabilizer")
-        hist=Counter()
-        def stream(depth,g):
-            if depth<0:
-                hist[tuple(sorted(map(len,cycles(g))))]+=1
-                return
-            for mapping in levels[depth]:
-                stream(depth-1,g.translate(mapping))
-        stream(len(levels)-1,identity)
-        return hist
-
-
-    def group_checks():
-        for b,counts in PROFILES.items():
-            need(1+sum(counts.values())==ORDERS[b] and all(n>0 and sum(t)<=b and min(t)>=2
-                 for t,n in counts.items()),"finite cycle data")
-            for h in range(1,TRANS[b]+1):
-                def falling(f):
-                    return prod(range(f-h+1,f+1)) if f>=h else 0
-                need(falling(b)+sum(n*falling(b-sum(t)) for t,n in counts.items())==ORDERS[b],
-                     "fixed ordered tuple incidence")
-            if b in CHAINS:
-                need(prod(CHAINS[b])==ORDERS[b],"base indices")
-            if b<=8:
-                small_demands(b)
-            elif b<24:
-                hist=affine_sixteen_inventory() if b==16 else streamed_inventory(b)
-                need(hist.pop((),0)==1 and hist==counts,"independent streamed cycle inventory")
-        for g in generators(8):
-            need(all(g[i^j]==g[i]^g[j]^g[0] for i in range(8) for j in range(8)),
-                 "affine eight-point coordinates")
-
-
-    def six_point_certificate():
-        b,a=6,4
-        edges={e:1<<i for i,e in enumerate(combinations(range(b),2))}
-        def edge(i,j):
-            return edges[tuple(sorted((i,j)))]
-        diff=Counter({0:-ONE})
-        for g in small_group(b)[1:]:
-            options=[]
-            for c in cycles(g):
-                n=len(c)
-                arcs=[edge(c[i],c[(i+1)%n]) for i in range(n)]
-                if n==2:
-                    options.append([arcs[0]])
-                    continue
-                sets=[sum(arcs[(i+j)%n] for i in range(0,n-1,2))
-                      for j in range(n if n%2 else 2)]
-                if n%2:
-                    sets=sets+[sum(arcs)-mask for mask in sets]
-                options.append(sets)
-            mass=F(1,prod(map(len,options)))
-            for masks in product(*options):
-                diff[sum(masks)]-=mass
-        # Two thirds on a uniform perfect matching. One third on two triangles.
-        for perm in permutations(range(b)):
-            pairs=[{0:ONE,edge(perm[i],perm[i+1]):a} for i in (0,2,4)]
-            triangles=[]
-            for pos in (0,3):
-                bars=[edge(i,j) for i,j in combinations(perm[pos:pos+3],2)]
-                tile={0:ONE}
-                tile.update({m:F(16,9) for m in bars})
-                tile.update({i+j:F(2) for i,j in combinations(bars,2)})
-                triangles.append(tile)
-            for tiles,weight in ((pairs,2),(triangles,1)):
-                for choice in product(*(t.items() for t in tiles)):
-                    masks,coeff=zip(*choice)
-                    diff[sum(masks)]+=F(weight,3*factorial(b))*prod(coeff)
-        den=1
-        for q in diff.values():
-            den=den*q.denominator//gcd(den,q.denominator)
-        values=[0]*(1<<len(edges))
-        for mask,q in diff.items():
-            values[mask]=int(q*den)
-        for i in range(len(edges)):
-            bit=1<<i
-            for start in range(0,len(values),2*bit):
-                for j in range(start,start+bit):
-                    values[j+bit]+=values[j]
-        need(values[0]==0 and min(values[1:])>0, "six-point multiaffine comparison")
-        return len(values), F(min(values[1:]),den)
-
-
+    PROFILES = {b:{t:n for t,n in profiles[b,i].items() if t}
+                for b,i in [(6,2),(7,5),(8,3),(9,9),(11,6),(12,2),(16,11),(24,1)]}
+    need(all(1+sum(PROFILES[b].values())==ORDERS[b] for b in ORDERS),"PSD group orders")
     def gaussian_mul(a,b):
         return a[0]*b[0]-a[1]*b[1], a[0]*b[1]+a[1]*b[0]
 
@@ -3642,7 +2655,6 @@ def stage_higher_arity_and_deg16_24(certified_profiles):
                     new[alpha] = x+u,y+t
             poly = new
         return sum(norm2(z)*prod(factorial(i) for i in alpha) for alpha,z in poly.items())
-
 
 
     def root_abs(square):
@@ -3752,193 +2764,16 @@ def stage_higher_arity_and_deg16_24(certified_profiles):
         return tested
 
 
-
-    def cover(a,b):
-        ranks=Counter()
-        for t,count in PROFILES[b].items():
-            ranks[sum(j//2 for j in t)]+=count
-        initial=ONE
-        for _ in range(30):
-            if sum(n*(initial/(a*r))**r for r,n in ranks.items())<=initial:
-                break
-            initial/=2
-        else:
-            raise RuntimeError("near-one comparison")
-        leaves=0
-        def verify(lo,hi,depth):
-            nonlocal leaves
-            if interval(b,a,1+hi,lo)<=lo:
-                leaves+=1
-                return
-            need(depth>0, "uncovered interval at a=%d b=%d, %s <= R <= %s"%(a,b,1+lo,1+hi))
-            mid=(lo+hi)/2
-            verify(lo,mid,depth-1)
-            verify(mid,hi,depth-1)
-        lo=initial
-        while lo<ORDERS[b]-1:
-            hi=min(2*lo,F(ORDERS[b]-1))
-            verify(lo,hi,10)
-            lo=hi
-        return leaves
+    return exact_psd_checks()
 
 
-    IDS={6:'6.2',7:'7.5',8:'8.3',9:'9.9',11:'11.6',12:'12.2',16:'16.11',24:'24.1'}
-
-
-    def run_higher_arity(certified_profiles):
-        PROFILES.clear()
-        for b, key in ((6,(6,2)),(7,(7,5)),(8,(8,3)),(9,(9,9)),(11,(11,6)),(12,(12,2)),(16,(16,11)),(24,(24,1))):
-            PROFILES[b] = {t: n for t, n in certified_profiles[key].items() if t}
-        need(len(TARGETS) == len(set(TARGETS)) == 14, 'target inventory')
-        group_checks()
-        need(sum(F(1, factorial(j)) for j in range(11)) + F(12, 11*factorial(11)) < F(27183, 10000),
-             'exponential constant')
-        corners, margin = six_point_certificate()
-        target, accepted, visited = four_spectrum()
-        need(corners == 32768 and margin == F(269, 486), 'six-point Boolean certificate')
-        need(target == F(11, 10) and accepted == 1002 and visited == 1323, 'four-dimensional spectral tilt')
-        closed_pairs = set()
-        id_map = {6:(6,2), 7:(7,5), 8:(8,3), 9:(9,9), 11:(11,6), 12:(12,2), 16:(16,11), 24:(24,1)}
-        leaves_by_target = {}
-        total_leaves = 0
-        for a, b in TARGETS:
-            if (a, b) != (4, 6):
-                lv = cover(a, b)
-                leaves_by_target[a, b] = lv
-                total_leaves += lv
-            bi = id_map[b]
-            closed_pairs.add((bi[0], bi[1], a))
-        need(leaves_by_target[4, 8] == 74 and leaves_by_target[2, 16] == 61 and total_leaves == 340,
-             'Stage 2 quoted leaf counts')
-        n_psd = exact_psd_checks()
-        print(f'[Stage 2] Higher-arity & deg 16,24: 14/14 closed (32768-corner cube surplus {margin}; '
-              f'4D tilt 11/10 in {accepted}/{visited} boxes; {total_leaves} interval leaves; {n_psd} PSD instances)')
-        return closed_pairs, n_psd
-    return run_higher_arity(certified_profiles)
-
-
-# ============================================================================
-# Stage 3: Degrees 6..12 at a=2,3 via 3D tilted plane & LP duals (15/20 closed)
-# ============================================================================
-def stage_small_degree_lp():
-
-
+def phase_examples(profiles):
     def check(ok, message):
         if not ok:
             raise RuntimeError(message)
 
 
     GRID = 1 << 24
-    TILE_GRID = 256
-    TILE_SCALE = 1 << 18
-
-
-    def root_floor(n, d):
-        check(n >= 0 and d > 0, 'integer root domain')
-        if d == 1 or n < 2:
-            return n
-        if d == 2:
-            return isqrt(n)
-        x = 1 << ((n.bit_length()+d-1)//d)
-        for _ in range(n.bit_length()+d+2):
-            y = ((d-1)*x+n//x**(d-1))//d
-            if y >= x:
-                return x
-            x = y
-        raise RuntimeError('integer root failed to converge')
-
-
-    def up(x, p=1, q=1):
-        x = F(x)
-        check(x >= 0 and p >= 0 and q > 0, 'upper power domain')
-        if p == 0:
-            return F(1)
-        if not x:
-            return F(0)
-        exponent = F(p,q)
-        p,q = exponent.numerator,exponent.denominator
-        u,v = x.numerator**p*GRID**q, x.denominator**p
-        h = root_floor(u//v,q)
-        return F(h+(h**q*v < u),GRID)
-
-
-    def tilt_boxes():
-        # lambda1 and lambda2 in [i/B,(i+1)/B], lambda3 = 3-lambda1-lambda2.
-        # The sorted, trace-three simplex is covered, including its boundary.
-        B = 384
-        ks = range(2,13)
-        goal = {k:(F(6,5) if k==2 else F(4,3)) for k in ks}
-        for i in range(B,3*B+1):
-            for j in range(0,min(i,3*B-i)+1):
-                ls = (i,j,max(0,3*B-i-j-2))
-                hs = (i+1,j+1,3*B-i-j)
-                if ls[2] > hs[1]:
-                    continue
-                P = max(B**3,prod(ls)+B*sum(x*x for x in ls)-3*B**3)
-                P_hi = F(prod(hs)+B*sum(x*x for x in hs)-3*B**3,B**3)
-                s = max(F(0),(F(sum(x*x for x in ls),B**2)-3)/2)
-                check(s<=3 and P_hi>=1,'pivot spectral enclosure')
-                terms = (1+s)**2 if s<=1 else 2*s*(1+s) if s<=2 else 3*s*s
-                pivot = max(F(1),F(4,3)*terms/P_hi**2)
-                s_hi = F(sum(max(abs(l-B),abs(h-B))**2 for l,h in zip(ls,hs)),2*B**2)
-                for k in ks:
-                    if k>=3 and s_hi<=F(1,4):
-                        continue  # analytic near-orthogonal estimate in the proof
-                    m,d = 3*k,3*k+1
-                    low = [max(d*x,3*B) for x in ls]
-                    high = [max(d*x,3*B) for x in hs]
-                    trace = 3*B*d+sum(max(0,3*B-d*x) for x in ls)
-                    var_n = sum(max(0,low[v]-high[w])**2 for v,w in ((0,1),(0,2),(1,2)))
-                    correction = pivot*(1+F((m+3)*var_n,72*high[0]**2))
-                    left = P**k*prod(low)*3**(m+3)*(B*d)**m
-                    right = B**(3*k)*trace**(m+3)
-                    check(left*correction.numerator*goal[k].denominator >=
-                          right*correction.denominator*goal[k].numerator,
-                          f'three-plane tilt {k},{i},{j}')
-        return goal
-
-
-    @lru_cache(None)
-    def projections():
-        eu = F(27183,10000)
-        check(sum(F(1,factorial(i)) for i in range(10))+F(11,10*factorial(10)) < eu,
-              'upper exponential series')
-        # 1.64873 is an upper bound for sqrt(e).
-        half = F(164873,100000)
-        check(half**2 > eu, 'upper half exponential')
-        tilt = tilt_boxes()
-        cs = {}
-        for k in range(2,13):
-            n = 2*k
-            c2 = F(k,k+1)**2
-            # k=2 uses the elementary pair bound alone.
-            if k >= 3:
-                check((1-c2)*(1+c2)**k >= 1 and
-                      2**(k+2)*(n+1)**(n+1) >= (n+2)**(n+2), 'two-plane endpoints')
-            v2 = factorial(n+1)/eu**n if k >= 3 else F(1)
-            v3 = F(factorial(3*k+2),2)*tilt[k]*F(3,4)**k/half**(9*k)
-            for a,value in ((2,v2),(3,v3)):
-                # The all-leaves monomial also follows from the one-slot star.
-                cs[a,k] = max(1+a*(k-1),int(value*TILE_SCALE)/F(TILE_SCALE))
-        return cs
-
-
-    def four_pair_lift(t, closed):
-        # Evaluate the twelve ordered Fock minorants on a four-vertex
-        # path or cycle, with every traversed w equal to t and chords zero.
-        W = [[1 if i==j else t if abs(i-j)==1 or (closed and abs(i-j)==3) else 0
-              for j in range(4)] for i in range(4)]
-        best = F(0)
-        for i in (0,1):  # the other two eliminations are reflections
-            left = [j for j in range(4) if j!=i]
-            S = [[W[j][k]+F(10,11)*W[j][i]*W[i][k] for k in left] for j in left]
-            d,e,f = S[0][0],S[1][1],S[2][2]
-            x,y,z = S[0][1],S[0][2],S[1][2]
-            per = d*e*f+d*z*z+e*y*y+f*x*x+2*x*y*z
-            best = max(best, per+F(2,3)*max(d*z*z,e*y*y,f*x*x))
-        return best
-
-
     ACTIONS = {
         (6,1): (60,2, '010203040005 050402030100'),
         (6,2): (120,3, '010203040005 050402030100 000204010305'),
@@ -4011,951 +2846,6 @@ def stage_small_degree_lp():
                 out.append(length)
         return tuple(sorted(out))
 
-
-    @lru_cache(None)
-    def tile_constants(a):
-        # Minorize the cycle gain by c*t^(j*p/8) on every grid interval.
-        cs = projections()
-        table = [[] for _ in range(13)]
-        tuned = []
-        for k in map(F,('5/4','3/2','2','5/2','3','4','6','8','12','20')):
-            theta = 2*a/(k*(k+2))
-            if theta <= 1:
-                tuned.append((a*(1-theta),theta*k,theta*k*k))
-        for idx in range(TILE_GRID):
-            t = F(idx,TILE_GRID)
-            x = t*t
-            pair = 1+a*x
-            path = max(pair,1+2*a*x*x,cs[a,3]*x*x)
-            tri = max(1+a*x+2*a*x*x,path)
-            for w,u,v in tuned:
-                path = max(path,1+(w+u)*x,1+2*u*x+v*x*x)
-                tri = max(tri,1+(w+2*u)*x+v*x*x)
-            four = closed_four = 1
-            if a == 2:
-                z = F(6,5)*x
-                path = max(path,(1+z)**2+F(5,3)*z*z)
-                tri = max(tri,(1+z)**2+F(5,3)*(t+z)**2)
-                four,closed_four = four_pair_lift(t,False),four_pair_lift(t,True)
-            choices = [(s,int(TILE_SCALE*v)) for s,v in ((2,pair),(3,path),(4,four))]
-            dynamic = [TILE_SCALE]
-            for j in range(1,13):
-                base = max([dynamic[-1]]+[dynamic[j-s]*v//TILE_SCALE for s,v in choices if s<=j])
-                dynamic.append(base)
-                if j == 3:
-                    base = max(base,int(TILE_SCALE*tri))
-                if j == 4:
-                    base = max(base,int(TILE_SCALE*closed_four))
-                table[j].append(base)
-        cert = {}
-        for j in range(2,13):
-            values = [v**8 for v in table[j]]
-            for p in range(1,25):
-                numer = TILE_GRID**(j*p)
-                r = min(numer*v//k**(j*p) for k,v in enumerate(values,1))
-                cert[j,p] = F(root_floor(r,8),TILE_SCALE)
-        return cert
-
-
-    @lru_cache(None)
-    def type_constants(a,typ):
-        c = tile_constants(a)
-        return [prod(c[j,p] for j in typ) for p in range(1,25)]
-
-
-    @lru_cache(maxsize=12288)
-    def scalar_cap(a,typ,U):
-        if not typ:
-            return F(1)
-        s = sum(typ)
-        r = sum(j//2 for j in typ)
-        e = s if typ[0] == typ[-1] else 2*r
-        bound = min(F(1),up((up(U,1,r)-1)/a,e,2))
-        for p,c in enumerate(type_constants(a,typ),1):
-            if c > U and (U/c)**8 < bound**p:
-                bound = min(bound,up(U/c,8,p))
-        return bound
-
-
-    def row_ratios(a,b,U,H=1):
-        prev = F(1)
-        roots = []
-        cap = min(F(H),(U-1)/a)
-        for j in range(1,b):
-            v = min(cap*prev,U/projections()[a,j+1])
-            roots.append(v/prev)
-            prev = v
-        return sorted(roots,reverse=True)
-
-
-    def row_prices(a,b,profile,trans,U):
-        idx = next(i for (n,i),(order,t,raw) in ACTIONS.items() if n==b and order==sum(profile.values())+1)
-        loads = path_loads(b,idx)
-        ratios = row_ratios(a,b,U)
-        caps = {}
-        def cap(typ):
-            if typ not in caps:
-                caps[typ] = scalar_cap(a,typ,U)
-            return caps[typ]
-        @lru_cache(None)
-        def powers(p):
-            return [up(v,p.numerator,p.denominator) for v in ratios]
-        prices = {}
-        for typ,n in profile.items():
-            s = sum(typ)
-            N = cap(typ)
-            best = n*N
-            pairs = 2*typ.count(2)
-            for gamma in (F(1),F(3,4),F(1,2),F(1,4)):
-                v = powers(gamma*s/4)
-                sq = sum(x*x for x in v)
-                off = ((sum(v)**2-sq)/(b-2) if trans>=3 else sq-(v[0]-v[1])**2)
-                price = F(n,s*(b-1))*(pairs*sq+(s-pairs)*off)
-                best = min(best,price*up(N, (1-gamma).numerator,(1-gamma).denominator))
-            # Consecutive images of points in cycles of one chosen length.
-            for length in set(typ):
-                m = length*typ.count(length)
-                other = tuple(j for j in typ if j!=length)
-                B = cap(other)
-                for r in range(1,length):
-                    multiplicity = loads[typ,length,r]
-                    check(multiplicity >= 1, 'path incidence')
-                    for p in {F(1),F(1,2),F(m,2*r)}:
-                        e = F(m,2)/p-r
-                        if e < 0:
-                            continue
-                        H = sum(powers(p))
-                        exponent = 2*p/m
-                        xmax = min(up(N/B,exponent.numerator,exponent.denominator),F(1))
-                        # Evaluate the scalar maximum with upper enclosures.
-                        if e == 0:
-                            val = H**(r-1)
-                        elif r == 1:
-                            val = up(xmax,e.numerator,e.denominator)
-                        else:
-                            x = min(xmax,H*e/(e+r-1))
-                            val = up(x,e.numerator,e.denominator)*(H-x)**(r-1)
-                        best = min(best,F(b*multiplicity,m)*B*H*val)
-            prices[typ] = best
-        return prices
-
-
-    @lru_cache(None)
-    def path_loads(b,idx):
-        """Maximal multiplicity of each prescribed ordered path, by conjugacy."""
-        order,t,_ = ACTIONS[b,idx]
-        extension = Counter()
-        profile = Counter()
-        for g in elements(b,idx):
-            typ = cycle_type(g)
-            profile[typ] += 1
-            if not all(g[i]==i+1 for i in range(t-1)):
-                continue
-            path = [0]
-            while g[path[-1]] != 0:
-                path.append(g[path[-1]])
-            for r in range(t-1,len(path)):
-                extension[typ,len(path),r,bytes(path[:r+1])] += 1
-        loads = Counter()
-        for (typ,l,r,_),n in extension.items():
-            loads[typ,l,r] = max(loads[typ,l,r],n)
-        for typ,n in profile.items():
-            for l in set(typ):
-                for r in range(1,min(l,t)):
-                    num = n*l*typ.count(l)
-                    den = factorial(b)//factorial(b-r-1)
-                    check(num%den==0,'short path incidence')
-                    loads[typ,l,r] = num//den
-                check(all(loads[typ,l,r]>0 for r in range(1,l)),'full path incidence')
-        return loads
-
-
-    def near_one(a,profile):
-        t = F(1)
-        for _ in range(24):
-            if sum(n*(t/(a*r))**r for typ,n in profile.items()
-                   for r in [sum(j//2 for j in typ)]) <= t:
-                return t
-            t /= 2
-        raise RuntimeError('identity ray')
-
-
-    def cover(a,b,i,profile,depth_limit=3):
-        order,trans,_ = ACTIONS[b,i]
-        lo = near_one(a,profile)
-        failed, passed = [], 0
-        @lru_cache(None)
-        def price(t):
-            return sum(row_prices(a,b,profile,trans,1+t).values())
-        while lo < order-1:
-            hi = min(2*lo,F(order-1))
-            todo = [(lo,hi,0)]
-            while todo:
-                left,right,depth = todo.pop()
-                if price(right) <= left:
-                    passed += 1
-                elif depth == depth_limit or (price(left)>left and price(right)>right and depth>=2):
-                    failed.append((1+left,1+right))
-                else:
-                    mid = (left+right)/2
-                    todo.extend(((mid,right,depth+1),(left,mid,depth+1)))
-            lo = hi
-        bands = []
-        for left,right in sorted(failed):
-            if bands and bands[-1][1] == left:
-                bands[-1] = (bands[-1][0],right)
-            else:
-                bands.append((left,right))
-        return passed,bands
-
-
-    def edge(i,j):
-        return max(i,j)*(max(i,j)-1)//2+min(i,j)
-
-
-    def cycle_lists(g):
-        seen = set()
-        out = []
-        for i in range(len(g)):
-            if i in seen:
-                continue
-            c = []
-            while i not in seen:
-                seen.add(i)
-                c.append(i)
-                i = g[i]
-            if len(c)>1:
-                out.append(c)
-        return out
-
-
-    def class_reps(b,idx):
-        identity = bytes(range(b))
-        raw = ACTIONS[b,idx][2]
-        gens = [bytes.fromhex(s) for s in raw.split()]
-        maps = [(bytes.maketrans(identity,g),identity.translate(bytes.maketrans(g,identity))) for g in gens]
-        unseen = set(elements(b,idx))
-        unseen.remove(identity)
-        reps = []
-        for root in sorted(unseen):
-            if root not in unseen:
-                continue
-            unseen.remove(root)
-            queue = [root]
-            size = 1
-            while queue:
-                g = queue.pop()
-                for t,inv in maps:
-                    h = bytes(g[i] for i in inv).translate(t)
-                    if h in unseen:
-                        unseen.remove(h)
-                        queue.append(h)
-                        size += 1
-            reps.append((root,size))
-        return reps
-
-
-    class PatternOrbits:
-        def __init__(self,b,idx):
-            self.b = b
-            self.pairs = [(i,j) for j in range(b) for i in range(j)]
-            ident = bytes(range(len(self.pairs)))
-            self.maps = [bytes.maketrans(ident,bytes(edge(g[i],g[j]) for i,j in self.pairs))
-                         for g in map(bytes.fromhex,ACTIONS[b,idx][2].split())]
-            self.seen = {}
-            self.sizes = {}
-
-        def orbit(self,pattern):
-            if pattern not in self.seen:
-                reached = {pattern}
-                queue = [pattern]
-                while queue:
-                    p = queue.pop()
-                    for tab in self.maps:
-                        q = bytes(sorted(p.translate(tab)))
-                        if q not in reached:
-                            reached.add(q)
-                            queue.append(q)
-                rep = min(reached)
-                self.sizes[rep] = len(reached)
-                self.seen.update(dict.fromkeys(reached,rep))
-            return self.seen[pattern]
-
-        def allowed(self,pattern):
-            inds = set(pattern)
-            verts = {v for e in inds for v in self.pairs[e]}
-            if len(verts) == 2*len(inds) and all(pattern.count(e)==2 for e in inds):
-                return True
-            if self.b>8 and len(verts)>4:
-                return False
-            return len(pattern)<=self.b and all(sum(v in self.pairs[e] for e in inds)<=2 for v in verts)
-
-
-    def mono(*indices):
-        return bytes(sorted(indices))
-
-
-    def pmul(A,B):
-        ans = Counter()
-        for s,c in A.items():
-            for t,d in B.items():
-                ans[bytes(sorted(s+t))] += c*d
-        return ans
-
-
-    def add_scaled(A,B,c):
-        for t,x in B.items():
-            A[t] += c*x
-
-
-    ONE = {b'':F(1)}
-
-
-    def block_polys(a,vertices):
-        n = len(vertices)
-        if n == 1:
-            return [ONE]
-        if n == 2:
-            e = edge(*vertices)
-            return [{b'':F(1),mono(e,e):F(a)}]
-        if n == 3:
-            polys = []
-            for i in vertices:
-                j,k = [v for v in vertices if v!=i]
-                e,f,h = edge(i,j),edge(i,k),edge(j,k)
-                ee,ff,hh,ww = mono(e,e),mono(f,f),mono(h,h),mono(e,e,f,f)
-                polys.append({b'':F(1),hh:F(a),ww:F(2*a)})
-                polys.append({ww:F(projections()[a,3])})
-                if a==2:
-                    t = F(6,5)
-                    polys.append({b'':F(1),ee:t,ff:t,hh:F(5,3),
-                                  mono(e,f,h):F(10,3)*t,ww:F(8,3)*t*t})
-                else:
-                    kappa = F(2)
-                    theta = F(2*a)/(kappa*(kappa+2))
-                    polys.append({b'':F(1),ee:theta*kappa,ff:theta*kappa,
-                                  hh:a*(1-theta),ww:theta*kappa**2})
-            return polys
-        check(n == 4 and a == 2,'block dimensions')
-        polys = []
-        for pivot in vertices:
-            a0,a1,a2 = left = [v for v in vertices if v!=pivot]
-            def entry(i,j):
-                out = Counter(ONE if i==j else {mono(edge(i,j)):F(1)})
-                out[mono(edge(i,pivot),edge(j,pivot))] += F(10,11)
-                return out
-            d,e,f = [entry(j,j) for j in left]
-            x,y,z = entry(a0,a1),entry(a0,a2),entry(a1,a2)
-            square = [pmul(diag,pmul(off,off)) for diag,off in ((d,z),(e,y),(f,x))]
-            per = pmul(d,pmul(e,f))
-            add_scaled(per,pmul(x,pmul(y,z)),2)
-            for term in square:
-                add_scaled(per,term,1)
-            for term in square:
-                candidate = per.copy()
-                add_scaled(candidate,term,F(2,3))
-                polys.append(candidate)
-        return polys
-
-
-    def central_shapes(b,a,allowed):
-        # Uniformly relabel any partition using the following block sizes.
-        def parts(left,mx):
-            if not left:
-                yield ()
-            for k in range(min(left,mx),0,-1):
-                for tail in parts(left-k,k):
-                    yield (k,)+tail
-        for sizes in parts(b,4 if a==2 else 3):
-            if sizes[0]<2 or sizes.count(1)>2:
-                continue
-            # Symmetrization makes all root and terminal choices equivalent.
-            # Pure three-cell projections can be used independently of one another.
-            nt = sizes.count(3)
-            for t in range(nt+1):
-                for mode in ((0,2) if nt>t else (0,)):
-                    first = 0
-                    poly = ONE
-                    threes = 0
-                    for k in sizes:
-                        ps = block_polys(a,list(range(first,first+k)))
-                        pick = 0
-                        if k==3:
-                            pick = 1 if threes<t else mode
-                            threes += 1
-                        factor = {p:c for p,c in ps[pick].items() if allowed(p)}
-                        poly = {p:c for p,c in pmul(poly,factor).items() if allowed(p)}
-                        first += k
-                    yield sizes,t,mode,poly
-
-
-    def abstract_shape(p,pairs):
-        # Canonical unlabeled graph of paths and cycles with integer edge exponents.
-        adj = {}
-        for e,m in Counter(p).items():
-            i,j = pairs[e]
-            adj.setdefault(i,[]).append((j,m))
-            adj.setdefault(j,[]).append((i,m))
-        out = []
-        while adj:
-            v = next((i for i in adj if len(adj[i])==1),next(iter(adj)))
-            cyc = len(adj[v])==2
-            initial = v
-            prev = None
-            seq = []
-            while True:
-                options = [(j,w) for j,w in adj[v] if j!=prev]
-                del adj[v]
-                if not options:
-                    break
-                j,w = options[0]
-                seq.append(w)
-                prev,v = v,j
-                if v==initial:
-                    break
-            z = tuple(seq)
-            if cyc:
-                z = min(x[i:]+x[:i] for x in (z,z[::-1]) for i in range(len(z)))
-            else:
-                z = min(z,z[::-1])
-            out.append((int(cyc),z))
-        return tuple(sorted(out))
-
-
-    def populations(b,key):
-        # Number of injections divided by the component automorphism orders.
-        count,used = 1,0
-        for cyc,z in key:
-            L = len(z)
-            n = L if cyc else L+1
-            used += n
-            if cyc:
-                aut = sum(x[i:]+x[:i]==z for x in (z,z[::-1]) for i in range(L))
-            else:
-                aut = 1+int(z==z[::-1])
-            count *= aut
-        count *= prod(factorial(n) for n in Counter(key).values())
-        total = factorial(b)//factorial(b-used)
-        check(total%count==0,'pattern automorphisms')
-        return total//count
-
-
-    def angular_projections_for_routes(a,b):
-        # Rational color weights below the Fock lift. The first variable has
-        # probability one in the first color. Every later row has total mass one.
-        rows = []
-        for m in range(b):
-            if m==0:
-                tau = F(1)
-            else:
-                h = min(1000,root_floor((1+2*m)*1000**m,m)-1000)
-                tau = max(F(h,1000), F(1,m))
-                check(tau>=F(1,m) and (1+tau)**m<=1+2*m,'color lift parameter')
-            full = int(1/tau)
-            rows.append([tau]*full+[1-full*tau])
-        return rows
-
-
-    @lru_cache(None)
-    def color_coeff(b,typ):
-        rows = angular_projections_for_routes(2,b)
-        @lru_cache(None)
-        def rec(mask,parts):
-            if not parts:
-                return F(1)
-            labels = [i for i in range(b) if mask>>i&1]
-            k = parts[0]
-            ans = F(0)
-            for S in combinations(labels,k):
-                same = sum(prod(rows[j][h] for j in S) for h in range(min(len(rows[j]) for j in S)))
-                ans += same*rec(mask-sum(1<<i for i in S),parts[1:])
-            return ans/comb(len(labels),k)
-        return rec((1<<b)-1,tuple(typ))
-
-
-    def pattern_model(a,b,idx,profile):
-        host = PatternOrbits(b,idx)
-        averaged = {}
-        for g,size in class_reps(b,idx):
-            cs = cycle_lists(g)
-            typ = tuple(sorted(map(len,cs)))
-            edges = [(edge(u,c[(j+1)%len(c)]),len(c))
-                     for c in cs for j,u in enumerate(c) if len(c)>2 or j==0]
-            local = {}
-            # All placements of the given length signature are invariant under
-            # independent cycle rotation and interchange of equal-length cycles.
-            for h in range(1,sum(typ)//2+1):
-                for picked in combinations(edges,h):
-                    used = Counter(l for e,l in picked)
-                    if any(2*n>l*typ.count(l) for l,n in used.items()):
-                        continue
-                    p = bytes(sorted(e for e,l in picked for _ in range(2)))
-                    if not host.allowed(p):
-                        continue
-                    key = (abstract_shape(p,host.pairs),tuple(sorted((l,2*n) for l,n in used.items())))
-                    entry = local.setdefault(key,Counter())
-                    entry[host.orbit(p)] += 1
-            # Keep an entire directed triangle or quadrilateral. Opposite
-            # orientations have the same undirected weight.
-            for c in cs:
-                if len(c) in (3,4):
-                    p = bytes(sorted(edge(i,c[(j+1)%len(c)]) for j,i in enumerate(c)))
-                    key = (abstract_shape(p,host.pairs),((len(c),len(c)),))
-                    local.setdefault(key,Counter())[host.orbit(p)] += 1
-            for key,atoms in local.items():
-                out = averaged.setdefault((typ,key),Counter())
-                total = sum(atoms.values())
-                for rep,n in atoms.items():
-                    out[rep] += F(size*n,total)
-        # Total mass of simple directed paths of s arcs for a weighted start.
-        path_starts = {}
-        for s in (1,2,3):
-            counts = Counter()
-            for vs in permutations(range(b),s+1):
-                p = bytes(sorted(e for j in range(s) for e in (edge(vs[j],vs[j+1]),)*2))
-                counts[host.orbit(p)] += 1
-            path_starts[s] = counts
-        double_match = Counter()
-        for e,f in combinations(range(len(host.pairs)),2):
-            if set(host.pairs[e]).isdisjoint(host.pairs[f]):
-                double_match[host.orbit(mono(e,e,f,f))] += 1
-        atoms = sorted({rep for route in averaged.values() for rep in route} |
-                       {rep for counts in path_starts.values() for rep in counts} | set(double_match))
-        shape = {rep: abstract_shape(rep,host.pairs) for rep in atoms}
-        relevant = set(shape.values())
-        atomset = set(atoms)
-        budgets = []
-        saved = set()
-        def store(baseline,coeff,self_coeff=None):
-            row = (baseline,tuple(sorted((k,v) for k,v in coeff.items() if v)),
-                   tuple(sorted((self_coeff or {}).items())))
-            if row not in saved:
-                saved.add(row)
-                budgets.append(row)
-        for sizes,t,mode,p in central_shapes(b,a,host.allowed):
-            shapes = Counter()
-            for m,c in p.items():
-                if m:
-                    shapes[abstract_shape(m,host.pairs)] += c
-            co = {rep:shapes[k]*F(host.sizes[rep],populations(b,k))
-                  for rep,k in shape.items() if k in shapes}
-            store(p.get(b'',0),co)
-        # A fixed relabelling, averaged only under T, can concentrate a block
-        # budget on the matching and path orbits that actually occur in the top.
-        if b<=9:
-            generators = [bytes.fromhex(t) for t in ACTIONS[b,idx][2].split()]
-            chain = [generators]
-            ident = bytes(range(b))
-            for k0 in range(b):
-                gens = chain[-1]
-                tabs = [bytes.maketrans(ident,g) for g in gens]
-                tr = {k0:ident}
-                todo = [k0]
-                while todo:
-                    u = todo.pop()
-                    for t0 in tabs:
-                        if t0[u] not in tr:
-                            tr[t0[u]]=tr[u].translate(t0)
-                            todo.append(t0[u])
-                inv = {u:bytes.maketrans(v,ident) for u,v in tr.items()}
-                chain.append(sorted({v.translate(t0).translate(inv[t0[u]])
-                                     for u,v in tr.items() for t0 in tabs}-{ident}))
-            # Right coset transversal by anchor positions of 0,1,... .
-            # Direct consecutive swaps generate S_b on the right of a T-orbit.
-            # Use the lexicographic canonical image of an ordered labeling.
-            def canonical(p):
-                q=list(p)
-                for h in range(b):
-                    # Find which positions can carry h while preserving the
-                    # labels 0,...,h-1 already placed.
-                    tr=transports[h]
-                    j=min(i for i,u in enumerate(q) if u in tr)
-                    tab=tr[q[j]]
-                    q=[tab[u] for u in q]
-                return bytes(q)
-            transports = []
-            for h,gens in enumerate(chain[:-1]):
-                found={h:ident}; pending=[h]
-                while pending:
-                    u=pending.pop()
-                    for g in gens:
-                        if g[u] not in found:
-                            found[g[u]]=found[u].translate(bytes.maketrans(ident,g))
-                            pending.append(g[u])
-                transports.append({u:ident.translate(bytes.maketrans(w,ident)) for u,w in found.items()})
-            representatives={ident}; todo=[ident]
-            while todo:
-                p0=todo.pop()
-                for h in range(b-1):
-                    q=list(p0);q[h],q[h+1]=q[h+1],q[h]
-                    p1=canonical(q)
-                    if p1 not in representatives:
-                        representatives.add(p1);todo.append(p1)
-            check(len(representatives)*ACTIONS[b,idx][0]==factorial(b),'labeling cosets')
-            ids=bytes(range(len(host.pairs)))
-            tabs=[bytes.maketrans(ids,bytes(edge(g[u],g[v]) for u,v in host.pairs))
-                  for g in sorted(representatives)]
-            for sizes,t,mode,p in central_shapes(b,a,host.allowed):
-                if not all(k>=2 for k in sizes) and sizes.count(1)>1:
-                    continue
-                valid=[(m,c) for m,c in p.items() if m and abstract_shape(m,host.pairs) in relevant]
-                for tab in tabs:
-                    co=Counter()
-                    for m,c in valid:
-                        rep=host.orbit(bytes(sorted(m.translate(tab))))
-                        if rep in atomset:
-                            co[rep]+=c
-                    store(p.get(b'',0),co)
-        if a==2:
-            co = {}
-            for rep,k in shape.items():
-                if all(cyc or z==(2,) for cyc,z in k) and all(not cyc or set(z)=={1} for cyc,z in k):
-                    typ = tuple(sorted(len(z) if cyc else 2 for cyc,z in k))
-                    co[rep] = 2**sum(cyc for cyc,z in k)*color_coeff(b,typ)*host.sizes[rep]
-            # Avoid counting a small cycle both in its orbit mean and as a type.
-            direct = {typ:color_coeff(b,typ) for typ in profile if any(l>2 for l in typ) and typ not in ((3,),(4,))}
-            store(1,co,direct)
-            tau = angular_projections_for_routes(2,b)[-1][0]
-            def last_step(typ):
-                fixed = b-sum(typ)
-                val = fixed*color_coeff(b-1,typ) if fixed else 0
-                for j in set(typ):
-                    short = list(typ)
-                    short.remove(j)
-                    if j>2:
-                        short.append(j-1)
-                    val += tau*j*typ.count(j)*color_coeff(b-1,tuple(sorted(short)))
-                return val/b
-            rich = {}
-            for rep,k in shape.items():
-                if rep in co:
-                    typ = tuple(sorted(len(z) if cyc else 2 for cyc,z in k))
-                    rich[rep] = 2**sum(cyc for cyc,z in k)*last_step(typ)*host.sizes[rep]
-                elif k.count((0,(2,2)))==1 and all(not cyc and z in ((2,),(2,2)) for cyc,z in k):
-                    r = len(k)-1
-                    rich[rep] = host.sizes[rep]*tau**2*(color_coeff(b-1,(2,)*r)+
-                                                        color_coeff(b-1,(2,)*(r+1)))/b
-            store(1,rich,{typ:last_step(typ) for typ in direct})
-        # Deletion kernels: keep any fixed number of edges with their original
-        # multiplicities, grouping images by the true T-orbits.
-        deletion = []
-        for rep in atoms:
-            es = sorted(set(rep))
-            for h in range(1,len(es)):
-                choices = Counter()
-                for sub in combinations(es,h):
-                    small = bytes(e for e in rep if e in sub)
-                    root = host.orbit(small)
-                    if root not in atomset:
-                        break
-                    choices[root] += 1
-                else:
-                    deletion.append((rep,h,len(es),choices,shape[rep]))
-        for (typ,key),route in averaged.items():
-            check(sum(route.values())==profile[typ], 'placement mass')
-        return atoms,sorted(averaged.items()),budgets,path_starts,deletion,double_match
-
-
-    def mean_row_cap(a,b,U,H):
-        """Bound the total edge mass using disjoint matching moments."""
-        h = b//2
-        M = b*(b-1)//2
-        coeffs = [[F(a**r*comb(h,r),factorial(b)//(factorial(b-2*r)*2**r*factorial(r)))
-                   for r in range(1,h+1)]]
-        if a == 2:
-            coeffs.append([color_coeff(b,(2,)*r) for r in range(1,h+1)])
-        def infeasible(E):
-            moments = [E,max(F(0),((1+F(1,M))*E**2-2*H*E)/2)]
-            for r in range(3,h+1):
-                moments.append(moments[-1]*max(F(0),E-2*(r-1)*H)/r)
-            return any(1+sum(c*v for c,v in zip(row,moments))>U for row in coeffs)
-        lo,hi = 0, (b*H.numerator*256+2*H.denominator-1)//(2*H.denominator)
-        while hi-lo>1:
-            mid=(lo+hi)//2
-            if infeasible(F(mid,256)):
-                hi=mid
-            else:
-                lo=mid
-        return min(H,F(2*hi,256*b))
-
-
-    def model_rows(a,b,idx,profile,model,L,U):
-        # Variables are the total V_type/(R-1) and the orbit means mu/(R-1).
-        # All right sides are nonnegative, including the rows with zero right side.
-        atoms,routes,budgets,path_starts,deletion,double_match = model
-        types = sorted(profile)
-        ix = {k:i for i,k in enumerate(types+atoms)}
-        rows = []
-        for baseline,co,direct in budgets:
-            terms = {ix[k]:v for k,v in co}
-            terms.update({ix[k]:v for k,v in direct})
-            rows.append((terms,1+F(1-baseline,L-1)))
-        individual = row_prices(a,b,profile,ACTIONS[b,idx][1],U)
-        for typ in types:
-            rows.append(({ix[typ]:F(1)},individual[typ]/(L-1)))
-        caps = {typ:scalar_cap(a,typ,U) for typ in set(types)|
-                {tuple(j for j in typ if j==l) for typ in types for l in typ}}
-        factors = {}
-        for (typ,(shape,signature)),route in routes:
-            key = (typ,signature)
-            if key not in factors:
-                frac = {l:F(n,l*typ.count(l)) for l,n in signature}
-                f = max(frac.values())
-                e = 1-f
-                c = up(caps[typ],e.numerator,e.denominator)
-                for l in set(typ):
-                    e = f-frac.get(l,0)
-                    c *= up(caps[(l,)*typ.count(l)],e.numerator,e.denominator)
-                factors[key] = up(c)
-            rows.append(({ix[typ]:F(1),**{ix[k]:-v*factors[key] for k,v in route.items()}},F(0)))
-        for rep,h,d,small,shape in deletion:
-            cap = F(1)
-            if all(not cyc and z==(2,) for cyc,z in shape):
-                cap = min(cap,up((up(U,1,d)-1)/a,d-h))
-            if shape==((0,(2,2)),):
-                cap = min(cap,up(U/projections()[a,3],1,2))
-            count = sum(small.values())
-            rows.append(({ix[rep]:F(1),**{ix[k]:-cap*F(v,count) for k,v in small.items()}},F(0)))
-        # Start in the distribution proportional to a whole short-path monomial.
-        # One inequality for each initial path length suffices, using the best
-        # available continuation from any cycle length in the permutation.
-        loads = path_loads(b,idx)
-        H = sum(row_ratios(a,b,U))
-        for typ in types:
-            for s,counts in path_starts.items():
-                best = None
-                for l in sorted(set(typ)):
-                    m = l*typ.count(l)
-                    other = tuple(j for j in typ if j!=l)
-                    B = scalar_cap(a,other,U)
-                    N = caps[typ]
-                    xmax = min(F(1),up(N/B,2,m))
-                    for r in range(s,min(l-1,m//2)+1):
-                        e = F(m,2)-r
-                        d = r-s
-                        x = min(xmax,H*e/(e+d)) if e+d else xmax
-                        val = up(x,e.numerator,e.denominator)*(H-x)**d
-                        price = F(loads[typ,l,r],m)*B*val
-                        best = price if best is None else min(best,price)
-                if best is not None:
-                    rows.append(({ix[typ]:F(1),**{ix[k]:-n*best for k,n in counts.items()}},F(0)))
-        # A common walk charges all types through the same prescribed path.
-        order,t,_ = ACTIONS[b,idx]
-        ratios = row_ratios(a,b,U)
-        for power in (F(1,2),F(1)):
-            H0 = sum(up(y,power.numerator,power.denominator) for y in ratios)
-            for r in range(1,min(b-1,t+1)+1):
-                for s in range(min(r,3)+1 if power==1 else 1):
-                    load_cost = {}
-                    d = r-max(1,s)
-                    for typ in types:
-                        for l in sorted(set(typ)):
-                            m = l*typ.count(l)
-                            e = F(m,2)/power-r
-                            if l<=r or e<0:
-                                continue
-                            B = scalar_cap(a,tuple(j for j in typ if j!=l),U)
-                            z = 2*power/m
-                            xmax = min(F(1),up(caps[typ]/B,z.numerator,z.denominator))
-                            x = min(xmax,H0*e/(e+d)) if e+d else xmax
-                            load_cost[typ,l] = m/(B*up(x,e.numerator,e.denominator)*(H0-x)**d)
-                    for mode in ('all','closed','long'):
-                        for f in range(min(2,t-r+1)+1):
-                            terms = Counter()
-                            mass,raw = 0,0
-                            for (typ,l),cost in load_cost.items():
-                                h = b-sum(typ)
-                                if h<f or (mode=='closed' and l!=r+1) or (mode=='long' and l==r+1):
-                                    continue
-                                terms[ix[typ]] += cost*F(comb(h,f),comb(b,f))
-                                mass += profile[typ]*l*typ.count(l)*factorial(h)//factorial(h-f)
-                                raw += loads[typ,l,r]
-                            if not terms:
-                                continue
-                            fixed = min(t,r+f+(mode=='closed'))
-                            load = min(raw,order*factorial(b-fixed)//factorial(b))
-                            if r+1+f<=t:
-                                den = factorial(b)//factorial(b-r-1-f)
-                                check(mass%den==0,'anchored incidence')
-                                load = min(load,mass//den)
-                            check(load>0,'joint path capacity')
-                            if s:
-                                terms.update({ix[k]:-load*n for k,n in path_starts[s].items()})
-                                rhs = F(0)
-                            else:
-                                rhs = (b-f)*load*H0/(L-1)
-                            rows.append((dict(terms),rhs))
-        # Moment constraints for the total undirected edge mass E and all
-        # unoriented disjoint pairs / oriented adjacent pairs.
-        num_edges = comb(b,2)
-        single = ix[next(iter(path_starts[1]))]
-        for j in range(1,2*b+1):
-            z = F(j,2*b)*num_edges
-            rhs = z*z/(L-1)
-            adjacent = {ix[k]:-v for k,v in path_starts[2].items()}
-            matching = {ix[k]:-2*v for k,v in double_match.items()}
-            rows.append(({single:(2*z-1)*num_edges,**adjacent,**matching},rhs))
-            rows.append(({single:(8*z/b-2)*num_edges,**adjacent},4*rhs/b))
-            rows.append(({single:((2*z)*(1+F(1,num_edges))-2*H)*num_edges,**matching},
-                         (1+F(1,num_edges))*rhs))
-        # Randomly prescribe a partial permutation by choosing distinct domains
-        # uniformly and drawing unused images with weights x, or z on the diagonal.
-        D = mean_row_cap(a,b,U,H)
-        edge_orbit = next(iter(path_starts[1]))
-        arity = ACTIONS[b,idx][1]
-        order = ACTIONS[b,idx][0]
-        for k in range(2,min(arity,b//2)+1):
-            fiber = F(order*factorial(b-k),factorial(b))
-            for z in (F(1,16),F(1,4),F(1,2),F(1)):
-                def denom(d):
-                    return prod((1-F(j,b-1))*(d+z)+F(j,b-1) for j in range(k))
-                d0,d1 = denom(0),denom(D)
-                # Use both the constant cap and its convex chord in mean row mass.
-                terms = {}
-                for typ in types:
-                    s = sum(typ)
-                    # Lower dyadic power by reciprocal of an upper power.
-                    f = F(k*(b-s),b)
-                    beta = 1-F(2*k,b)
-                    terms[ix[typ]] = 1/(up(1/z,f.numerator,f.denominator)*
-                                        up(caps[typ],beta.numerator,beta.denominator))
-                rows.append((terms.copy(),(fiber*d1-z**k)/(L-1)))
-                terms[ix[edge_orbit]] = -fiber*(b-1)*(d1-d0)/D
-                rows.append((terms,(fiber*d0-z**k)/(L-1)))
-        return rows
-
-
-    @lru_cache(None)
-    def small_stabilizers(b,idx):
-        counts = [0]*(1<<b)
-        for g in elements(b,idx):
-            counts[sum(1<<j for j,w in enumerate(g) if j==w)] += 1
-        for j in range(b):
-            bit = 1<<j
-            for mask in range(1<<b):
-                if not mask&bit:
-                    counts[mask] += counts[mask|bit]
-        return [min(counts[mask] for mask in range(1<<b) if bin(mask).count("1")==k)
-                for k in range(b+1)]
-
-
-    def base_rows(a,b,idx,profile,L,U):
-        types = sorted(profile)
-        stab = small_stabilizers(b,idx)
-        rr = row_ratios(a,b,U)
-        D = mean_row_cap(a,b,U,sum(rr))
-        caps = {typ:scalar_cap(a,typ,U) for typ in types}
-        # Upward bound on log_{1+a} U.
-        left,right = 0,64*U.numerator.bit_length()
-        while right-left>1:
-            mid = (right+left)//2
-            if (1+a)**mid*U.denominator**64>=U.numerator**64:
-                right=mid
-            else:
-                left=mid
-        logU = F(right,64)
-        rows = []
-        for k in range(2,b+1):
-            for p in sorted({F(1),F(1,2),F(b,2*k)}):
-                exponent = 1-F(2*k,b)*p
-                if exponent<0:
-                    continue
-                Hp = sum(up(v,p.numerator,p.denominator) for v in rr)
-                if p<1:
-                    Hp = min(Hp,(b-1)*up(D/(b-1),p.numerator,p.denominator))
-                else:
-                    Hp = min(Hp,D)
-                for z in (F(1,16),F(1,4),F(1,2),F(1)):
-                    def denom(aligned):
-                        return prod(F(b-1-j,b-1)*(Hp+z)+F(j,b-1)*aligned for j in range(k))
-                    terms = {}
-                    for h,typ in enumerate(types):
-                        s = sum(typ)
-                        eta = max(F(l,l//2) for l in typ)
-                        av = min(F(1),eta*logU/s)
-                        if p<1:
-                            av = up(av,p.numerator,p.denominator)
-                        aligned = ((b-s)*z+s*av)/b
-                        f = F(k*(b-s),b)
-                        divisor = up(denom(aligned))*up(1/z,f.numerator,f.denominator)
-                        divisor *= up(caps[typ],exponent.numerator,exponent.denominator)
-                        terms[h] = 1/divisor
-                    rhs = (stab[k]-z**k/denom(z))/(L-1)
-                    check(rhs>=0,'base identity charge')
-                    rows.append((terms,rhs))
-        return rows
-
-
-    def mixed_rows(a,b,idx,profile,model,L,U):
-        types = sorted(profile)
-        atoms,routes,_,starts,_,_ = model
-        ix = {k:j for j,k in enumerate(types+atoms)}
-        loads = path_loads(b,idx)
-        H = sum(row_ratios(a,b,U))
-        rows = []
-        for typ in types:
-            lengths = sorted(set(typ))
-            if len(lengths)!=2:
-                continue
-            first,second = ([l]*typ.count(l) for l in lengths)
-            bands = []
-            t = F(1)
-            while t<U:
-                u = min(U,t*F(9,8))
-                bands.append((scalar_cap(a,tuple(first),u),scalar_cap(a,tuple(second),U/t)))
-                t = u
-            exponents = {}
-            for (key,(_,sig)),route in routes:
-                if key!=typ:
-                    continue
-                if sig not in exponents:
-                    es = dict(sig)
-                    rem = [1-F(es.get(l,0),l*typ.count(l)) for l in lengths]
-                    exponents[sig] = max(prod(up(z,e.numerator,e.denominator)
-                                              for z,e in zip(pair,rem)) for pair in bands)
-                c = exponents[sig]
-                rows.append(({ix[typ]:F(1),**{ix[k]:-c*v for k,v in route.items()}},F(0)))
-            N = scalar_cap(a,typ,U)
-            for s,counts in starts.items():
-                best = None
-                for j,l in enumerate(lengths):
-                    m = l*typ.count(l)
-                    for r in range(s,min(l-1,m//2)+1):
-                        e,d = F(m,2)-r,r-s
-                        upper = F(0)
-                        for pair in bands:
-                            B = pair[1-j]
-                            xmax = up(min(pair[j],N/B),2,m)
-                            x = min(xmax,H*e/(e+d)) if e+d else xmax
-                            upper = max(upper,B*up(x,e.numerator,e.denominator)*(H-x)**d)
-                        v = F(loads[typ,l,r],m)*upper
-                        best = v if best is None else min(best,v)
-                if best is not None:
-                    rows.append(({ix[typ]:F(1),**{ix[k]:-best*n for k,n in counts.items()}},F(0)))
-        return rows
-
-
-    def dual_bound(rows,profile,number_of_atoms,L,weights):
-        bounds = [profile[typ] for typ in sorted(profile)]+[1]*number_of_atoms
-        k = len(profile)
-        collected = [F(0)]*len(bounds)
-        objective = F(0)
-        last = -1
-        for r,n in weights:
-            check(isinstance(r,int) and last<r<len(rows) and isinstance(n,int) and n>0,
-                  'dual certificate index or price')
-            last = r
-            coefficients,rhs = rows[r]
-            price = F(n,10**9)
-            objective += price*rhs
-            for j,v in coefficients.items():
-                collected[j] += price*v
-        for j,v in enumerate(collected):
-            objective += max(0,int(j<k)-v)*bounds[j]/(L-1)
-        return objective
-
-
-    # Gaussian integers and Fock polynomials for independent PSD checks.
     def gmul(z,w):
         return (z[0]*w[0]-z[1]*w[1],z[0]*w[1]+z[1]*w[0])
 
@@ -5067,462 +2957,17 @@ def stage_small_degree_lp():
         return 3+int(a==2)
 
 
-    def subtract_intervals(bands,added):
-        for L,U in sorted(added):
-            out = []
-            for l,h in bands:
-                if U<=l or h<=L:
-                    out.append((l,h))
-                    continue
-                if l<L:
-                    out.append((l,L))
-                if U<h:
-                    out.append((U,h))
-            bands = out
-        return bands
+    six_points(elements,cycle_type)
+    for key in ACTIONS:
+        check(Counter(cycle_type(g) for g in elements(*key))==profiles[key],"profile cross-check")
+    return sum(psd_checks(a,b,i) for a in (3,2) for b,i in ACTIONS
+               if a==3 or (b,i) not in ((8,5),(9,8)))
 
 
-    def run_small_degree_lp():
-        records = json.loads(zlib.decompress(base64.b85decode(WITNESSES)).decode('ascii'))
-        target = [(a, b, i) for a in (3, 2) for b, i in ACTIONS if a == 3 or (b, i) not in ((8, 5), (9, 8))]
-        check(len(target) == 20 and len(records) == 20, 'target manifest')
-        closed_pairs = set()
-        open_windows = {}
-        tests, witnesses = 0, 0
-        for a, b, i in target:
-            key = f'{a}/{b}.{i}'
-            data, expected = records[key]
-            profile = Counter(cycle_type(g) for g in elements(b, i))
-            check(profile.pop(()) == 1, 'unique identity')
-            _, bands = cover(a, b, i, profile)
-            certified = []
-            if data:
-                model = pattern_model(a, b, i, profile)
-                for left, right, weights in data:
-                    L, U = F(left), F(right)
-                    check(1 < L < U <= ACTIONS[b, i][0], 'interval endpoints')
-                    rows = model_rows(a, b, i, profile, model, L, U)
-                    if any(r >= len(rows) for r, w in weights):
-                        rows.extend(base_rows(a, b, i, profile, L, U))
-                    if any(r >= len(rows) for r, w in weights):
-                        rows.extend(mixed_rows(a, b, i, profile, model, L, U))
-                    check(dual_bound(rows, profile, len(model[0]), L, weights) <= 1,
-                          f'dual certificate {key} [{L},{U}]')
-                    certified.append((L, U))
-            bands = subtract_intervals(bands, certified)
-            check(bands == [(F(l), F(h)) for l, h in expected], 'status window ' + key)
-            tests += psd_checks(a, b, i)
-            witnesses += len(certified)
-            if not bands:
-                closed_pairs.add((b, i, a))
-            else:
-                open_windows[(b, i, a)] = bands
-        check(1001**9898 <= 19797 * 1000**9898 and 1001**9899 > 19799 * 1000**9899, 'color-law floor crossover')
-        check(len(closed_pairs) == 15 and len(open_windows) == 5, 'small-degree LP split')
-        print(f'[Stage 3] Small-degree LP & 3D tilt: 15/20 closed ({witnesses} rational witnesses; {tests} PSD instances); '
-              f'5 residual windows handed to Stages 4-5')
-        return closed_pairs, open_windows, tests
-
-    # Embedded dual witnesses. Each adjacent string is part of one base85 payload.
-    WITNESSES = (
-        b"c-p<aS(0SU&7QfJxK1N|9(pS@u0+;*@Am=Vej<{YKTD-HeQLEBl@aH_0XXL2f4#~-bNa`8{XhTu*T291_3wXw@elbQgMawfY"
-        b"rno;dA`2>^{>*tYR#kOw3@zH``7L(>;LYek8OPAx?8QC59=%Mx>u=NpL+W0b&pb7;#2*~IS>6YO?@2YYqq{pUo-P@f6cl3D0"
-        b"T7IS-x^xy`+?Q=j6A$wAuXQ{2Hx~T}$GvD}VJlQp#g4KI*q)=P|OqXzj1s7GJHrD5w2Z#;mo@wMwh}Q?6fChpU?}P5YPi)$A"
-        b"*JX70`YX@8Bp%FsUzy^en>=}Q2uKJwI)?CGU`m7P<nspkd~vhbyUt-0#|-*&fu8ejUfTc0Im`&koEvyHwBC#Xv(U%SmZs(l<"
-        b"^s{+qx{}!G8WrTUv8r0Fzdu?Mtj@rIT*;}Be<;0qL>#BQaCsv!I*`GwKkxTCOL8Ph^jEvb1t>zX1jC4bU6!bII5|kS)gYV{)"
-        b"6H3aQ!zm{O=%FHfzNBgbXpQZp(o@##qt+mms5F~k=HvL%uVyL5{wNxVqOIx&LC0N258R7ptt3&hgZo3YSp@dZd$qBGXua&(("
-        b"@t~E5=1LSoF)EBrHw-(k)Y{NZ8ZC#u+v15G>ih!NB9wI*FzA2-Gv~%#wY?YUZV#^<}9oBVt1le-GWv`>=^{ABZ;=Xbth00d^"
-        b"0&s^jx8Gj1d%i`<qBKb4@yOaSAP=qNdWFKw{ldg|48GP`*UIyy9+U9aRL~ahY`S#1nZqh1x28i~M$7(ihyUAN06eBD`=q^LB"
-        b"!j*?SfC&fOYK_qNz!xLdWXG|Q-Eml70M$beM#6u9Tw453>u-F~-p(lYigSsV#ca{3ZC={(s!6+Kl~L&6}CFLn_FZGG9058hw"
-        b"<2rFG$p<8Sp$Tws!J1fYaOBbMzb&$W4@Yo&s!dDet+d=;Q8^|wd7g4~G--oz1B_7)K&8EAp6JA=(y1LNsw9qB0V!*g8l7Kre"
-        b"UG*SEk#G`1?XtA5Jp`S}EzyMwDT>?G6(N=|k)5faLziUIrLRs0y<DJ+Nw16>l9;-RW%WQY*GFQ-#CGl?tgf*hXRp@x^!KDg*"
-        b"tM;?OA;%B#J+7fUn1N_S{u$m_e;0%$RNp^T$|lZklrK%#<W`v(t8pYxkLczWwq?0+>yTY+!RQE{wAbL;;y;v$U=G@T>{v!-0"
-        b"e700=Wj#GX%;(1ED7kU3_CF_&?>HcDEZSr0<3}^V`tgUkTEaZkaSw2{h-1*1GIIHzzfD(;62^8m^BcGNwdI7tsR4RcO_1aMi"
-        b"F7s%y2LTrQN%o6GXcE{2iHYcQ{gV3RS3DZ8~U^}+T_M?6|tGF4L7BvhIDb)Q?Bhf|gPB?>hC-k7<HCv^!|Yo?P#pphi&d+Bj"
-        b"2bUl;A-yTjN?!RPm3XxPyycZ|X+uzU{5>LYX2&K_>k+7RipdyCop;1I2U0HGWQ6UlxQd@SpL?5X>Dbiwy6MY1j;5Eh-ecs+E"
-        b"`ba=Zl8qJOC?i?KYCEn03cI>m7k%{h;Vc1pBwi%eq*#L-O9~b~HFQt7RNRy<x{KLB`>?q5pZGhi<mi?RN>!SAIJ$Ltvbe$Sp"
-        b"U_>gf~1L#23UMMy8vq#Nh19|_Ef23=;~c`3k2s}(Ea=kbT{!s-GOe|9nvZ=SKq?DWQy2lJGP}ak!9^*TdFJ9xDEP~kSN}Y+a"
-        b"Q#QF^Xeb0zzuA1hQMhmT7SrvMyEAPm?2CnB-C&vuaAk>Lt7EBh>YOC5Nj$TJl3;+~juPyXir-G-1#X9u{c%M|KOeA=UdZ>|>"
-        b"7gmPEa2(n%aL#A?k|>d;3qiL19db=x=W?go)~LR69*H`edMuNY)Wf!Vbi=oV39+m#-=gA&~`c1`)stP@MD6*E94LZu;5?Uz$"
-        b">Om|3fKD*kKU=>BH*`QnUND7#nVIPIMB{{!L#cnLZlv9za<hL8Pl^&IBGr5w=mx$AOxQXgyS^}8k?~=^}Yeh2tNPCHHX(Z!K"
-        b"SyU1YJwx!YHn(_JR*`;{+yE8(wkr9bWMN(veDuKgZ;R8ue_ITulgh5vg>h*&g;-fky8LYz*XIRe>$()|bhDfE{~$0Vvt%Qiw"
-        b"J25>PfH8wvTb8)T`OHJ*=jPFc}zie$-9s&8=-l6{%00jy!7^euEQQ(|H%eUhdpF8j%JtB7y>cuFQ~dxQVtm8Irszl*348Ad&"
-        b"tz0UFTP|Pv|x;r&JwpyUc=9K!}_4aEcySXHSPyggi{d;FQ^AoVguqoT9rr+A*+#L*)Jlg*7;&qIvYK%M!w++?qKrOJEy>zmo"
-        b"bFhz@>%KXm)`i+%Z{4U|zk{2}I)0plO_YGVp)3bUGE89g##W=XdCbvB+6G8Uq^<lq&)Hn{gf;=?TVHGa4bv*^gO_+<O%U>3b"
-        b"x;<8E7U0%Uw=n|=^9M0(YNE^oIU-JBd#3<y$D3Ufw*7UxNf-=w}Lx9(R7V(LM#y{KPliAG@*uf_{YR9Y(F*5L*%%nCpk&vFv"
-        b"O@3_XjrcW$BSwT?G?S?hV~%P5!(onvpm6%b97vpUm_x|aX^j3bhuBZ3*q1pZGTk!~R|u~lX*gHN4A<RpJ&D*5ANSpjSB*zx*"
-        b"$RrC50B{P$)GfmWNaa$G;<j)TgZb+<%$i7loSVs2V|0qG8rpz9~S7y$|6N-oNg>2W-{MUc5FH<@O-TV3v`(qix-+^bBc?!I<"
-        b"4FSmk#JDT`+OEn0Fi|kaw7-1r83?#r6x^?^3<X**<D}V3^J$7rNvP&Tw~nOJqn&%KQs@%g3mCa?o4yOq6iP0h@86LuSYY*>j"
-        b"kBu8N`ekPp?$q4&lyEmv(+ok>syy(Oq+=Na2VZ<$>(+``)u@&;GGhA;?efV(Z3XZk^|u3jrS)SU~au8JsY_K~=NSd4^EDu)X"
-        b"slErUp9WD?%6+!@q3#xu0*C1b)P0wDb&BF!qj${zqb=I9D(zEfu!grGZl+-WIbftVv9Jdf4#5klFbn<)@&D51?m}Sjk3A())"
-        b"(J~s*qs~`iqJc?1VYGI62ni@|3<Coef?IUqa=9u8|6e|U`(?&d60~wQ>JCu@x-degAaXHcY$mfxvZT7zZ)_%cjl7ja4K~Xd`"
-        b"ugEzGpPt^gAguo*lX>>X5zCf4R+W}zV5;wb2bxi!iU|Jk&s&nY|O)T@@!?vtx!g?Q}pK?Oou#Lp&DVjP9Uxx4YY_xxu`Ivlk"
-        b"RmN+nKIq>G0u92b&A!hv_zkO}6jCY+?spx*bABd?%@5*8=u}z|*Zo7cx^<!$EZRYQ!aios7Lw4ns89OWe2Y&KY~jSCl<)6pd"
-        b"u0I7D>R-;R)xM<u#TLymogjAVkGdMPDCoH59^uZcq>4kebc_4eThDd;VBAchg7mj2N7OgJ2e)JyCvOLQGlo6BCq)m`QXq<U$"
-        b"+(RU+gExTi(rdOC6xcbwhfl#+`Pu&7G>MjXnccrAwq}b%Z&#?4C@^FVur00XUw}l-dDVBo=lHBlZYzhwy{wwA3fY>D)K1|VU"
-        b"iP$tR)zc=(nq1WAkLIq(SVafw9Kisx47R9YkiY=)EA-WJwT$lA%14X90CKGMNY@g%jIgFIT{}i<#rf(U+zUn!8C}klssrox$"
-        b"!ZRB1KT1K$|GPhjxZ6nElRZ9^lh9%cLeXsV@DXW(@YCds9q~YEFg_FQFd2FNzV}Z(szS<B;cjN+i}<>U&NPEK0={OIO8XRtx"
-        b"K<*m!CxADpFR1+(n0;jXMzh)Ul2v8pAG0=EvuB7-~QW8J59Nf?krzUGo8#3-B7QjgYZqI=Gt&d+D~x#|;xj_bkiM?IAp5aS%"
-        b">z<uHz%qU<3N7zZ8F4M#AJ-YU^qF5}4PaAZk%;B0NTrk#x>c2Z8qZk2;L-R%+aalXVMM|cnp5XtJ}*hmwU&_(c0k$KkFb!-S"
-        b"j>xSKMq8LH8>pX_5jwAAfg;Kt_iulqVTSc76WE2wGN*)Szn`OurmEM?cjKB~QcDglNu1enzLwtM<agxpaB;^0tEFBv#r*+9M"
-        b"MJC}<{LEpN7F?wi<kv-$RJ!Dc@Gr61HA<!7<VLl5oR_9Q&gS}JKx6&ZNsKEa#LIcwmjPrnXJ-~;09|mi1dIWQs%8(v83Pal&"
-        b"c|et(ver0`(=QIYQGF1@3vZm!WaO1BwbH83F~e*83Poem^m0g0v$PXj1vsbHrh2#^5V{|@i2gpKWljyfY7+RCN4B&qn3TO2c"
-        b"p+KGG~C9aW2-)te6Ui2P6|N1K>W2YnFRU&H$n`JkZx;w0?fg7@&0=Zx0VR11yPqy|q90AJcCmBOV5jzQ??{3_v7T0@EGXWPa"
-        b";Q0w4b*SO5fjY}S;DSgd(alr!n-cE7pE0NFC+NXlUWsm1Qbp|L=dFfyyfSU`4<5Sqh)knA8VH?Q*0i`{rK7AO{7J1ihktlKw"
-        b"(1(3XX?}r7*a!j{Rk<!~k$7Y`rMOmg0V1b6W>0wP{0rG6v0FVBVVLc;-Knii-I`}Olu0)(ioZ2525XZZ;7Ym@_EY9j~4)#_j"
-        b"gCd2r-(-N?PnmqpBe`gaZ@&{$eE*&C#OLqK#@Ny&HNpwO6O|hwJLuS)lArQ3WcM3i!X*+e*&<%XTtX$$G(8%Wr{mC)xiI;78"
-        b"D~I-$a4h4ykvX5$qw1Ot*4_rNZD-{kQNtPr1jEaoP>2b#$_Dw^4$3{4$`j%<LC+t;+0N3T{lMHUggn=b(#cl#?d9HS9VCtZ#"
-        b"N%coVHqz0J<}d7}8Q&VjNj@Lcpq_J;oq~u?<4woJGoYU*SQduCDTUHW{ZgAB#f*4TVzMjYx`EWv2OXj*Q!W4Gg(Wt3ji2^Rg"
-        b"Rhj*J>_tdlyy^yKa>am{Z(wB*U>51n^Den=cdW(l51m?p9?xC(LxLH*?>GL3kD^@PYq#)&6J-VX2NB26zxc$gpNykqfpiw!v"
-        b"M$O>IM5|qI+FDddHH0vZ@M>r-Xbg(7e{}t~@%S`v<T<FLE@I00AjueO3AsyZkAMfk6NI8<3sPpoUOe#+$!#ieOdc4_qXUL$v"
-        b"p%F2JL`^!pgL&q@vGb0^i2J?p4t{e#Qiqr*mhe$LqyV=&=tt`40<`k*4vFV{rH<Tp{U+DTJGzFE{&U`u5Z$9(-bvz@-L@wLo"
-        b"Oehz=vi(WM!1BZantMNozEW{?|lBy11KLqG~SUFAXZv#uNv<R{K4d5<=`FtoA{@Xhj*m^7q)c0yrZjJK=W*m+}WhS9)(p2ZC"
-        b"#7Sl6~coIkGWkj_j=LSLt^dO)I=z^V51gd?SxYSMJ1E#KYpUe))!YqJ_R1c?tOuZl4$z>85j>eKLCZcJrt%c`K91#^IuBR><"
-        b"KZAtt#>go`9$WER}$Yr^Z=M*`vI^Zx}Gttl>X^cfdn=(l~Nu#;>_loB`>>9wQntGn9J6|Cv%uC6ofbR%rD6DHV)i!eBKNYUa"
-        b"1-6Ya*O(dM>BZ2fPIZwjHlgj%1A=>NP4~>iN4{z9h>N`>q`H?`mNa(id5qak#c{DAp7Qqm>NH<Y7suV`L+H1>ZC4TCL5L_fq"
-        b"AjUfn7cCt2%SG_dODghkk<cWyo{q^Q10YFeL`Fwmz%DKnEoLIwCKKawkzg8LbYNU0|7n?qp-^K1T0TyY9DPaUs4{|!$l=@wi"
-        b"Vh`nY+NpC3k)7Ek{i)HwK!4f5~s_gV{lPQ9=?W)q~3KodvMXj9gPYAxTp#*qvjhz5sx&Ct;<Epz&Ifk3@w>>5w{f=q4Q*6Jh"
-        b"Es?h}2^Qd)P`2TA4={=_--^T|_CL=)EMi<tUD${QZY;(YGIZJpbc|!(%uS#M2{4&PC{28JGLvA{=$u)2Uxsr2DIb5QVs0G%+"
-        b"m2HBa0PVs}qgIv0sIMVa6t_~(^dKU@SIrbi9oq78AI$M<obd0k(Ji^TS+<)g!Tw?N^E&B$z$rx9F4UU_(wL0BPa&|HX-BC3^"
-        b"ohaHh%(Ta%X4wjOoTJ(-<8p)<vZehC>MdUvs!C0}`f9Wh`wIC%}N-x>Pb9`o0PmyZ1!&0S*X(GsJQ8_79`JC4@5?Q&PN4?=i"
-        b"PB`?iR3cI|`(qjj5j9<wk}t9b6(4O~$4aK9E-6{&V5y8fn~1%vV^xEF-D(_%%Tm&$X5)CW+*yhc4ZeClp*z%o3;`n7hoyAE2"
-        b"C2D6y&>^Nm6_wdHY`PejY1bs7#K?x)Fxif6-<lxmKVnuOHIjOSqIKi<d|<(F_O)RlE)cYA{{$Z&=>VvjVRRcaK6Q)sH3an#B"
-        b"+6qE(82<l}BYGx33f8*=&#h$#SR2#{USEO=w$QT2a2lG^o*Z(hm~1D{9Kbbh3)5PYR|Zd@GmG0#Gx(zjTsyPoqR3Wg%5;M&C"
-        b"(Hnz;~>orOzOJ(x&TaFQwQ<{)g#{!5_Ou)e51L0R$%oGhu4QBMp&V%;cfNh+NghdDSE^68fLEBr9K#0n!gl`^COy@FHa9d-&"
-        b"a_sLyinN?2{WNK_miu#;J^=0Ck><HaPiuj}gow%}dNJ-~ITzPjmFhN{_N@%zr;$p3MXu6tUZdk}i@eqh{NFgra!|VbC;$jwf"
-        b"&6*LHER>5Eh>O-;<&-4ofKwuOhpB^D7VjV8Ry>AeUpC_2ml|;w66D0~1Uy&m5LeJP(@92LQtH(lIwP)Sjm%Tr9wOaihd;0Xi"
-        b"7VKGxbhN9z7am@z;u0kT>IgNcH%C)o_=G)6um~m&4^1_K+G`@am_IZyVnXAtd?#c;u1V}ci4!Vai~_Pg2?My#?L7`sLJa(uC"
-        b"3T$QOz}jvYqmTT~1Aa#F8ZXILd(PVPWe8(kg0aM~ND2FS4gYS(%dr><(p#$3~!Dl$CKcJX>azl}?fQ*n+aU@28f^D69V+Wsy"
-        b"+!c`1~Y+?#oaV`MSSc6@3{w>7R`Bx8bjvsv>{R-U5%kCTW{m!PSKvbs%H$m*1pHr#PFN&Hl5rrXUbT9w9$`d7l|)dPf4e;{k"
-        b"Gr(^kAJ+;h|<9j!_q<ICDDH!S_oxz;41W^2T7-fYCF>hR3500KlS!8m_wvT$8jzZ?!D^x_>PD+O|!jpxOAD)7mq*f^Has)wK"
-        b"%v7(w5^*U8m!G(TxY8A*=Bp=VWMxu3yn@uaK7&->xx^N|K9?B7lA??VwFzK~W{$r?vY~s8Eu?-xfYdk@9x{d0lDL$N9~U@N("
-        b"0XiylBitqa<}<K$XfPp4#LZLvl^Wsyd-(`kRpT^eX`e_Y{ORxtBGh8H5?;9K2M`4;Kb{s42gG-^i&lTinLo$o^o2ML+hpdAa"
-        b"<~Bo=5sK>?0^&h*dVrbGyKncQ{YYMuaEa<qW!8w!5AHSEb0z6XVdG1e>6_**9@_@w;er$C`DM)aWj$I`g4BI^1n+qdWiGtJI"
-        b";pKnerE=$`PKEaY#Rc_l2q>tV<Xm&%A}hd7gHc|JK>9G7LbgVFthV054Osrk~K63DO(3)Wb<#bw0`mh3hz<L_16Z-(yG{H`%"
-        b"B-KjA>7hd`R@|_E>TjzxdPWMev<#;LbO=b4)pu6rX5#dnW&|P@nUOH`bm*$n%f9nXWLt)I3AG+&~N7xp+QwEV9MUC^f_qXD|"
-        b"67473%zUX&V*?&8dUQ7hE5VS2DU!Xs(&Wzc6g2gei^6;ly^1M5erlD`n;?u!=q^Pl^@%fUpQrhciR9qP)&T?m&wfBD=EVdkg"
-        b"fsk}J1CS~pZanV6MCCl7xVL{-iRV0u+jyklJ0L0D2d$Cx{1T&spv8vP^5XHM2VU_tPIZ@0E)yBE?$5lEa(=uazS~13MepYOZ"
-        b"9>x9+RV%4=7kDnaD+eQY<Ev!Vxo2D4$se6m0Nfk26rH8S^?}1BF<ER~R@b&ri2y8z~aZ2NcOIg5>prGO1wM7b{jNN(|=#Wi}"
-        b"cvq87IgibyV2IOo2l&iZPlmh^)1{FHn>fl4>n9Tdsa;>mXhrBVG**8yc2+aBq)t#F4r%^aXm6}0OGMfL}wT?a+B3aOG22Fk}"
-        b"z0Y!W;ygkZ5*$b406ap0C2<AF5I}h4PWj&xsWqY`k8V52Dsa*nD^z#9Q7~UB3g7W;-YE;BI?wJCL+{#TG!^O%VM@BR*K<Qq%"
-        b"UJkEh9QxtKlID)ReawXR$b!sh;1HBlInOATrfglHh4c0CQ!7;<oN@2+LKGklPY9}XFQGs5kzkN0U6$_wlJ}39R}&buN-Bed6"
-        b"7O8%Zf`mT(z#C`Kiw7(5-ImQkWkb^<n<Pp8+pV%2a;|Hg>!#CKIYGl_48w=g4?n_0m=IxKObz6$hZ-GrR^OO1L1``ejsUBDx"
-        b")8qynoD}AM58wG>QaC^7v<+pMU*)vVlV3p4^Os6ocVK!1{oqi;L>(0m}Qw{Q0qdegu?-!+L6fKmPjpWCI0hHR(Bs4m+#<mkz"
-        b"#Ip`$N*h#XMfKjzPm_48x@{5U^9em>biku;Q`=~3_OFuY^~9jpvVta<74{waTasvn>F$EW%6>EoHeuo0T&p-eS<Jm>30OVG&"
-        b"5@z%UXfud*`@!E#31v--jTpGp9GytA9HmY=K(6p<OX)LN<L5NhN;L^Os<$0sw)#R&LF)PVKw}2YY^zOW!Es%y485Ic?e_AYF"
-        b"+~^sUle%mpkY>Sc{`c^rY7eQ+FOwwRKjW1M=Wk}*jPNdUrZ$V9L$n<hn1>2?kF`}Awc56>&<KEaOVzmzrrXFRNyPa)D`-`H)"
-        b"8iRqStp_-iCfcSf60O(5NULw6L(UPGOv`kgzzmTnnX0Gvl3K68ZHmgKovZ=9o=r7jz;dsbgDF~dk8I?NxD-cjxFj{Jc7}~L^"
-        b"K!5%h+y<Hfe(?`D?g<E|i-s^Xs6?+`aS4pbIgO<rQ9=?y1zNQcuVIY{iohdsu=)eohY3U{gouT3YXagf_H=czK)=hyD$^ErK"
-        b"}2ps9JTK^@&RnZyL~EM%!yc}2$|7QGLY_8($x8Znj^q=;CX>LsrjoA~Gy5PL#;SSx{?+I*>nk3|som<J^9_s!kwrNll)+@UO"
-        b"Wj_(!Jk^;nmv*dQ8Q?Zk48qruy(0MF#=X&-mhqp^k50hHKo0E$i;qu}>8jBm{nWjx4mu#Wtv9*m;ZSm;vBM7_etUX*toSxkL"
-        b"mDa*iSM)9JVYTwq0Gw#^`^RlXic#qgf#@O}DGG=M0~vgGpX~O?@*qMvf;`gRDZ+hpKox>_J)Z^yYnhvQp1UQeHYU~xa*_RVw"
-        b"+VVRtA3v=A9@kP@YWB}fxa_BFqeFY71>?$#G6K)|Eyd%{i=FoLiXDi27SY}sK?Maf0y8tkrshv|0>PU<jBhDQn=rERe1}}9R"
-        b"5{FyG*(?hbwaa{-Ve2?e%%m3DQ?P;`;pkwfggBz!&RN2_AK=7Wl>>eS0Zgxec3Og!(yue-WE<@o!(mSDfY~A44Mk?!H@mOJ+"
-        b"K4M5OfH(fe0ifCroZcHeKDzAqkOHfvq(i_vspP9uHQQt4iWq6;J1SSe1lPFKoc<ap-OzDweEl(;e2x83{4IyH7w`FPV?N7K+"
-        b"iMu@}DOy^mE(Cf4|wGo#zo&TbrUVbK`JxY3|0%;3B_j1Sxrad772N~l?%x^&;A_v~Uw|fW(w|*SSdNr|JI>6h{uO5vmw(dbn"
-        b"tI(*&HOUs;NVpgND)Bk(!j$uPoaJhbil)=gD0Ou#%h0bD6!+Iwj@bMRjh+c9>*Zx(!g8m?q*8+vh}GX=j1?y)R#kgB1-!J<?"
-        b"qNkK*Xtk0>DQgH+g0Y1ijiqR4bY5g*bf|3416qvXraZin5Z#JzR><jd1Lif253bUmu}MtT1ibaEFdOVY$7fZ2Sk!ncpA<2iO"
-        b"Y!nZqbX5$CC+Ro%lWB9tyjo-heI^NuB7>m{x^H!mI2nO8kVc{8o(9DF$<`^us|X*)d7W<Cse0N{pJ7V7db5&8uh-nZ+v4b{t"
-        b"fyU`cYX=xayfP>5b4Urvwsbf%=w-O7Z$bxbFv&5y3es7kMuW`=a?LIq{PSNCpvYwIG&D`W2ng$U>MtMqhT77b(38?nctfUyJ"
-        b"t&&TfPlI7NSj4^0t^wpfaY{iNoiY{)?K{86cxNbqCLd(ha!55vn3UE~1q^aBwT9meTy2`DrRCZ@ik5KtNIVXW3SDS+o9>p_d"
-        b"g^2{#z%q|!?=B*rEYq|=<Tw?apX9`<^Z#a?lPXqerjQ~utkSSk?>V_~hhUA!GI;QFE=E1HaK7nqq5;gTp^hD|?|BSiHu}R7-"
-        b"DWKkL^8EGvU3K9By^}}4<E)s2C|(l2tS(~*Epb9Mx5c91bX@>2dJlLxf3?0A<6@>lAv_*>^MDBVLCHJ;`EYCy2Hutj|tI*Vb"
-        b"tPc3N1B{b~0&}PpaObi|M2HV&4SSsmo~jR6y&>(YW9m-5jq?!@8fg!8*0yx@;3Yr^{no^MNPUI3A%Anc?SnR9HnL4mv_Yite"
-        b"RgV)Dha^dnD;C2D(IRpE^4LC+9z*hzKND516F^T<d~ho?I#W4UG5vzPN0ufpx!6o@F?>N)Ksb6|((d~`Ps8g;^tG_8A6+$7R"
-        b"GN-UR>{@27v4x3DX^-nq7I_|7=)Q|wGF)d&&@?AB$=nCV2qL<&?*>^S7D6DIip9=aFi$8cX76OKjffG9-=TBj&VX`BlduGf@"
-        b"OlnvbX^+&q@vD{Vl>Dwv=0Ey3LjqgY4C~_cIg{H-yS7((8HbUE_qKwB397@Fr+qdj2CbxaG8#IP+?cgbN`v};J>RulZeR4E>"
-        b"i^8|=ESD{y;7K9+@LpqAj@8z>4vD|n$99>o?cGpuO<xdX-i%$J%f&Q4<s}3fY5ae$*~rEnM9-!(|Bx*9l%WMMXR3pp+1Iim#"
-        b"ZMbMv!%;GukE7=R)npt)MJ4Dx@8W{Kh<|MxN+;%o}%e1fWt8c=KK`1fW>jy6Ik(NKkQ5Ua;TnlX-9^!ND~NXOKprvi!XeZ#J"
-        b"`&TYyQ4FQu!ez5v-NKO%~)hS&Mj(Qb*Ju6lPR;&4g^O28gCtE(8VLCNx(8?tOgih5A-NBZ8I)r;kH3(XO4lbXuG_psDM6c_3"
-        b"s(<%|$IS7!=DAh{@MhNQVbTY1`P$BBIO@0s}jCr2IiA-JMI(=9c+Y~C?iHCJ4_3*5<F^+z?*1SAhse+KbS<g8oa^?O-%lNR8"
-        b"PzpZIP%9<^P1+po+z75_`Oo*Oxc*UpvFu>4ME0Xa+v@yw6>|Rm54!GF!n7aMQ+AVQG?ZDdiHU#jR2?339p3zFjwWUMakV7#r"
-        b"1tjmt{qI%UA@?&#lR<0VKSudcpRA}2;+Q;E9o5=V@8=1gEP1wK7glN-j*BS_(`;qF`a|5qEn~@H;@d?UesOb>!sDpyPbqjf+"
-        b"?A%lo6eZnHnL|f=PBv{@Ik=*yKbGJXH2)n3c6bq<o$j3RU+x#k?jkOZ)|q7no%L3x4(r%#O`uq4;Rp1lzd=W*4>bJ(|eDEO`"
-        b"uu7ah#fs+#sZ1&5g#JHtmISO|s+h7v`!-TGdoL%WxAf!az*%p_%TP}?Mn$d}eI*O>Jt%XN<(sKrFpiKY+ZG1S_)FC<CNKN_#"
-        b"XtjO6w{hwpDkrt>aFiAI8rhsXdi&?3|JRi(rfH55AM6W2r8QxxMsGXKkoPk<-EX>h~zk^$u`Vuke)|R6!i`N8rS2Z(BM&Q1Y"
-        b">}Pb%y0~qEkYfgJi~c9^+O|%~=D?*AwdOH}C$$^+6XoD`*n}$yr*?4L8JJa>Y4T|?w|u$Q23RpBD#Y8cX;b~mhsr3Zy!xpiV"
-        b"VF?b(O#M@G)g1goDZh0r8`9*`>?5Hj@WGTayXhRQX#%tePi15h7BqC>>fx$zM+(Lh$B7dl8$ht*Jv|SQ1_q*AsDeEhDzm%4@"
-        b"vTRg22`0cgbxmM_y2CDP3d14A4wtPZ!*49IP^+NmhzaVgswQP@2ol^Lhsv<;2Q*7_=>F-)1-A>qw?-sPE{-nnafwToe~yNR<"
-        b"Y`c|7JswbJ>S>P0GUsCx*8)UJPVpj`qp%`ciL45_%1-Dw0;^~-WzXGkRvv&P}>ZJuGeNNt;@xYQn`j%u-qi&T1{lPf7hs?3+"
-        b"vV>}6-_@LI&2M{HTB@)T#p6_)u)AhC7b`La55abvUXK2n0t{`MT0?i_Ubj^vu2Yz2NwEn5D9!zig5>r%5IHvm<*<+Y)So%>P"
-        b"1*XN@NU4KqnYwsx?P8kAb@6r6b%dHzxtJz|<C8QT(~>dSgE)@qWPZhE-$g4!sTb2^Ozw;Z!!%=RMtZ|^q4)SU-!uKHrYkq-L"
-        b"Jh_-Ow-^(3yu$KaZDrj_k3gMX_J852{BAF;t5lI2d0M&qY8O^5&V*ZlRMhS#WnVAjBZSnDrb6V!xADXA=RGJJMJy8cyX_*x6"
-        b"oM^_l1J2eQ__Z1fhCyUmjD*a4!c=Unv*&=(`lRz;NGgqbazz=E?bt)v=^Oam(3ouUi=Dmcad@UwJ&Zr{n((_p}I)E1|(OLt`"
-        b"AT2h&vdwRA9@WcraY^Z9UKdSafmGu^@ye)3{GqOqBOBORO19EfCYc`7NAG9(W=vSOdM&d<+eC1ixw7}1oxg1uxP1R)WIPbL$"
-        b"IT03`|b_5*udH|p`K3pXLz(R=|VgNAR=k$`-Z=W527EOx|08P3MpaUR=Cw6tTzcuNmd|yB4rHP7qYw8`=Eq-4wtu1#u-PgZ="
-        b"w%3zT_3Bi6JwsYzjs(-x61fXPUvAg&;#bs6Y#T?jT93|WUO%lQwO#bfWa`tKgzfbopY8SJgw}n1lFc`xkdD_En}yQ@{gXQ9e"
-        b"|8IsAemfE%Qzs3j~!JQ5OA`P{&(4;w~F4s$@~#9f7<C7t7mvuaM=0cVkigm?Al2aJXib;mdF+Ce{A<Ft}`pn{*uXuf09qCNV"
-        b"H_ciA#k}!h6~<JI~~iZ_^nFC3z<lxuk59V!Q#NqWq`;ag{zT1}ItO7Q>{leI}a$Xg$9upClGyN}VT$ccbRodf`U2z+loh1_q"
-        b"p7CI%ggDlLjiCdTeYX&ra{afCS{Vr&=htmcT<+&oqUgWpm<lP{(XTHP@)%Fmo|q{EFPy*x6#%ie}DDNt^-6T8nO94yki+uQR"
-        b"Q2)L~m$IaJmRlvo{7MDvevhCHXV#zGVnT4}K26<U5ws6&K<gEMtR+NmkOaC$4m?LB9k5eIzaMY!;i4O+_2o;6^ALoH_Fge-{"
-        b"x=mXGBVLtANU6~D9;5UIV{~ay_Q;+g#3I;X;!nys@zK2r0)!B0V5W5qj1)#uV>HF_W%lZ7VY$vY>?Ts|7m>q~P#Sr^%?+-Xz"
-        b"Gl6T5=LUWVd87wFnVNq6|a+<x`r5;(yjCdA?>snQgmeQ%Q-0tj20#WC$)iG&3y^#PZ?i&W-@Wo*|7!FAuJRlbbltFG&(;wHQ"
-        b"^pr;H>CHVqfzd)&{bf-DFkX*m7rVZ#6>S>uXmx@0;m8XTP3{%qQwB#yR_-#G=OtDato+wPL`F&Th(LxVqBm#l*}dcK5+fPsN"
-        b"(oMr4~>jfL)s4!gRW&QPY--NQ~DojEx({B`DQGFG*p!;`<s-Xm;mP4>y#>kCXihzp;zDi?ch*RFPaD#u0XW9n`qlJfS)MF+X"
-        b"XaqTaucNxb$Uu-Z6x32YI1NrVY2-q0te=o*0Y@}+fxDPfc#7O&Mqsz+nz^e<g#t<6sT=lbCh}cu-cJ^vByzZ4=I5*>-ovdIv"
-        b"x@G$qgY=x8`k21n&Q7Rs%zJjqEL=|8*+q}qpIac)NUG6=l%0JNxpK>dv!jI4yqv)Fp5rq6*&Cxc^F8}us&zelPe(8k>W%JJD"
-        b"w`g<3whJu=V!<FE%)rA>O6CkbE!`+HD}KZif!KaD(BnAVKRN&KkEj;_5`Brb0;HU$%Z>~m|#zzHvo{Mul9%#vXmpDvScnP+S"
-        b"*~(&yT+fH4^kA(hFdMxf|lbapF_UG-``u66?*;C<R=JgxB?oyxZ5!mpG?&RIcZoomRbi&pDFiRGxDV=1TQ@&T3Kj_M9_Qaxk"
-        b"BBj_#F4eon#%wLa&(f90H1$auor&q=S{%J-bQ9?g}NpR;*-)Xz!1?;ZS}Peti-PD-O9UTo(iOdk5j&dE@(?!{krPV$zc-?8("
-        b"VnM6LQ+0QvK)0`%DP9Kqf&PgTdEajf_`77sS(27qSv2zX!kUZyP=;nCN34!Z9r<IA;{xJ=?1wC;x7?0U6-&z%QiTR{DC*k3f"
-        b"BIBF{PjGWCzex5bb6CUL?kA90uI?vwG)s(?be^G8@V=vOTW#PXA6#xKm1pc!n55~M1aPhj<!*&A?Llp`y#OIcj73{4pa8Xul"
-        b"syhQQsw=x6eh^TDMy~7N@C!nAzCUtd2?;0e2uo&L0{vzRWR065QjFiwtip7QSUmA=O1D^^7}tT@kGX5*ijb5Ojnt0jeMbj^u"
-        b"_f3+GF;~qB6q%Z1)2bg<*?6nysYIC}#N<)hxwkRx*yy2V6-!%K!*N7;FCH+x^>TChRimXjz(xLD~z!;2|dJ14xxN?+~;&MS*"
-        b"SB=_=?uB<r`FdjAIXu!$aC2WEwNGMv0wjmdX(HcOUFuWZxXW!FdGuvnF{Ztz(RLh8M>Q=RreK=gFTx`|1d3@RsPhiHg#Rdbo"
-        b"DBDij~r4cX1h+`W`E#a}-90G<cGW>LUAZoDlVA`^g9(c}Q^g%H#E}CwNO%`VqKw)Z1I1FC-b;=Am4}*x3cMBRP(7_#s51hat"
-        b"wEl1cO$C09|BMr8TCWc$bT)FNKjs87K<$)wpTFk+Lg0J|ykicc5BZM3q7m52U@w6s=~9%`LeYUvjfUbL(~m8`*<u!Mw`5cI+"
-        b"D9X;#pOvn`jt1*GCz$ZNMxM0t-^s6v|qa&Nrb-Am~DN!_D{=<Vs4`sml#V>ecQw<uJ@fK<d{@4$<46~OVD*nfudI)iKzuNbq"
-        b"OuSm#Pg}U#NuMVt}?y`)??ICNX$uI7<4`BQNL>@3apcE@?KC>&lDPZ5zhn686L7I{uVPIAHY=55^_Ti64K?B~~=Izi~<WnM;"
-        b"n}aHIgKtivQyYTH$uF^Lqhu67M3SujZ?*3J9DtlWn=7!1}fb8H;ne3)Y~8yeb;=iXzM$&H+;Jj_9|mmwl9TZ}nK?lIQZU3yF"
-        b"2EoPPOlTIlX2^Jv=W85xtjLHBZ46=EcgLY;rUwsUYF$Z<<nZVM%%rR}^*cpcka|l+cX-n;TkS3o2>t#mf!1x2tGe1&<E}!r>"
-        b";15*&^kgagK@g$WKh`HG*A|0g;EycTnEzOx6o$c!^=JI?A8LZlPqBxh&=Kn8X2u|cyS-z^futnE;O5l}BxlDdD{oR`Z5_pco"
-        b"fWnb46^ajX`Ekg(xWi#bWU&VcLr&R84oSSco>6pJQ3WLei(%EJ(f+BaT#P1XI!zh#2JK|k4&C8UFo4GlXFg9+-?lQ?9jnPs&"
-        b"W~GEh6+ZdichgNSak0q3B$C1Yf+)0K;s(8rG@1E_;|im=Am4&-nrvXAk@S{$ut)FnQj~*n<fJe=a^~?Cm4O$9v`7{~$g3Wsc"
-        b"qRVGg-0qh99Vi0(RVC-I7*$i^JHWM}*!1EHxsJ<?->%X*{-X-Ni*^!?5p^s_JzGC$ITogy|$^HD7nbX2~VFLQ{O$seS3nPby"
-        b"<Mhq%F%t4QwILlKW&KyiuV{wyDc!D{Ie~cXyB!W3`q-@mBWe#d{c3mf6**2o1d)Pc994iwYT;wrwNUn}tkP@WF4jev9Sd@PM"
-        b"a%r}xfufb5q}bb7+P*u#N>t;Lfo3IJKP_$c@|QUFfH0>`>)#iIZ4C$q1P0DFcWcYXmmd&Jg9HdEst8zn)S~)jUQigd&hrD5V"
-        b"xWwCY%vcmV{>+^>0Ae<X@lI3z+_5u3||B$`||R-kOPx<yj--j)9vc)8A`36{dV&>h`3bV4$;jkcHe&zgbCT+tT@nzC=&85%c"
-        b"qDF^JWd*>}Q!r4g=c?VyWx3J0x!?9c+;Bn0KX);o&vfB}}t^=aCN*mW9YxAi)-gg+)|8z6=uRs_tGsbdk{GR+r%FQjZWLA$W"
-        b"kILN2FMYBs$8F&bqvjb;-t+}2qiAA#!qWBL5}`P&QCv1dyF!1TRc?kM@N!d@+Zs9Q#*czJUEUTCr~z?x0H4uLA=*(1pPCjwQ"
-        b"xgzEA6)ZhNx@B!!{bMEWbfyRuua^z_zmg?&lrtK}vEPDv|jf#chX+`Url)({F68~*lSAtiSE(X(0&q>lG$t(*-e1u@8I52xB"
-        b"8$Ow!TYW{VR5gn!ne9U-8v*#`bDQPYQ+K>QTTj4*@$BWavN5YQdwyBB<bh|~zz*H29PLgv)U})qDT7J#c^>2N`Cazb?0sfdH"
-        b"+qs+?EOL5H>NMOTas}!XFiECqcw9+qe1FNS~KPUdT4kBF<tl1XwB5D*?*;VXPrj6v}T5>Pr`Rvw-tsNv}Qb)PxdleuP!6Bjz"
-        b"eo4TaPx`h=v+7>WtR1OGgYew%OCnsn16Vn|93g(i){!%b|5*M0mfnW{*}ijxt&=7B8IE(zS^u%%C+J`pTvCg~w<ugUa{eKx<"
-        b"1C>`QA}TGp}ip5Nuz&(NY=3R*8yt(Vq};y%}!kb+a&bYf^jn%&kT@rHFo&#MjfyqvB!e7=0e{_tGOkuCK~HD(8}=j*g}d-yf"
-        b"{yJk`D(PB#v106|@^yB9<*^vf>5lr*;WmYOOCNO#0sSFd$_!{==Z3_<Z#2Hz0VxlI{#)(1jcFG6)u>u$@eDYNGb|P_}+_1Ml"
-        b"U$%vg#1(66_wA(cy#0Z<FDo0!r{!dXZ`<?R*^{;0owFxA3}1%9+lOv%^TIKE`}5`EZJ6ZQ(|NlNzkO0yx0cpnYa4DyuD_Pzt"
-        b"8(5h%bz)i>AXD?i0k+5Y|r%GR^I;hW!{dxUSrt&un}>V#XE1uP1L^}*UjJhs_jY_dp$$=V<QH&>corIeSKrL{~q`C_sjlz8H"
-        b"Q1^V`ZV8<ud2+w)levy;JBO?|sQ`c#z+0Jx~nsqZMT2C~k@OV=S-x{`=*4f2EY>zQ57WQO^5qx9v!`1<_yo5=}nN&sxuRiO="
-        b"HK@u0uK&E+}&{j$HGB>{Ea_mgXKV~_XKy@xhG4Vv-Z*X|GJ)0RG>NSW8Od(|gD#p@XXc6jgY%kla?>$;pz7&F>Ec>Q83laVJ"
-        b"jqZ#MVS&toIuU}`Vq`jVGc9aVF>ql(W^Vi=m$Lq;W-D^)^tNL6PUcYVpV>=Z)=e<_C^M-!v2O_g*05Dg)tp|Wwydl>CxL*zc"
-        b"7#CO`0LH49{N47IZtpFPk|8fH+4}<n%qiTL|0W$m`=LL^euPXuz8nDL;wf?mz(mKv0O2Ic2j@*}?ojVHux9VKwWZ^}zoq7Jd"
-        b"3%3l$8mlTaKG&DX9G&B&-<Ahkk0$%dC4l7>DCNI*D<ZN<BbEk)ALe*g-G5C;{cFdit(!-Up@fH3w=Yt*_vbkup^tUfK%0bUi"
-        b"^}z_#lBd%3lbG9nEqfkZXO4g+IO=5YUrxMG&KZVrw-JNXOfXn9x1vy#i&_4;-*|D_t2(vu`O65iFMT2EqCAfgl$B1q2Jj^+M"
-        b"2nugcK?=f#r7`{N$eIeeg!K_DrV+@drH=zr<?xrq162ZH6!z=goauo?vH(_jGdwK8{zVO{hO98?P6t|+iUSM%b)4Z(*G?w11"
-        b"sI$j?fFiUs$3jsUd`(1HSurBs3AEUGKlxuoRjZGT~kw^zy8`t%<;+l|o<>R{+?2&0u-4pJFKoH-H!p6HB{q1cpqHOuWfGs|2"
-        b"wT06yLyoe^bzh8W+d>h)f7f5Uh=kPpV)p&8TqB)EjQg%P(=T2t)2*l2AwrQeP3-r)-o|oY`+V14E1{OWq1j$ba+kiTdR&T1|"
-        b"6`KDB|+%b-f|rCKbb;#UcVVB64Od3gX6-s^;n=JIfDzB%gO?^1I^n{fo9l-ys-~7SS~D?X?Mu?$Ln8<2|xRvMLPEalPDML=>"
-        b"Wr+r1AuZD*HDtFwKTa_5;lGQwN6iv~R$4P%)pD)sMG-@T7xc<II!GMe7eZ`+Nfwxs`1mP*_alLm2_(?WYDx#T0Na#6X$8+N-"
-        b"X8>lx2o{G?c<e#f`G?(K=MVNsP(D1|5-OALE-oLQQh**op0@b@=|uYL=cQc?(uZO{8On$D;yk6EYRzx}Pbb5QD>8QJec0w*i"
-        b"_?%$*7)D==X*MSHtUuAm1q|q}JpG-#vr04m|DQMB7hcxDWdXUzu?r<PyOoq=swIKgz7wZ3X5XQckuQS}lX4blAI-Vn4*>=wI"
-        b"TJs7uD-qXSa5Qop8f1&FC;0I=ObUzn;y)0De(4gsgqzI=<=U0<2WR<#2>A>n(Pa){_(LS%zs1o9+cfG;+p~|TM7`YhfdrCj?"
-        b"d~d%SH1d`gg-?e;=lFVD{aJ#M|^oD)9Ss{lbLnr&9>D0OeQ?<Lmr<o62HHA|Mp@Q5=P>E+DssP)YA@qUR;@jbi#P&eXn}fI{"
-        b"gifnZE54D(t-kes{Yk9i0~FBl&&Y$~*&w{^E7a3&}nMn*K<!8AG)WNo7~=olZC048M9DN%S}GLrHqEvAxgsj*NBQH(AGY_pk"
-        b"elUUJnQ2Kt~|`$*>e_`Y1&(wffuQekb`DK~Ixo?W_=PVy1?Z>j=3nh<Yi@xcGd<zWcH@<kIsLT5np1U>Iw<TdJ<4su`h@)X8"
-        b"jyzle#x0qu2=sR~+d1M(SUi~p2Oq6*YaQ>4g+Y}CVq1Kq~h^^mNI=k)uXKloSXZl9>+2z4%HJKy*1eV@ldy)FOmW64MX|~Gv"
-        b"Lpa$tvV5QxaAG}3jkG_6lUzi0dN%8IN2H%Qpl_hPtU3H0pG<+VnH_&exxr}88oO*aC7S#6UfQNfQmgJ7d_RVbNTHm)-GQ=iu"
-        b")Rnl{!?t&E}XV~(+r}&fRlPoCikp>bI>2&PH?!RNTz4ce}I#wROYIOTlof>EKFH}AN-k^N}S!7`wKXi*-|U&&BPRRk(@D{Hm"
-        b"V`J|N9f1EH7Zq#<6}M*j~)r|KLv|yFH?se*-70B3cxe+jLlB5pm6Ww;s5jeuI-Pkbd~{4YU_AwNHFfb0!H?{u0i~xP%<lv#i"
-        b"o!Ic5);Yr9Tk*WXWYG7^{A@EIxgz$Q~tqByK~cMNx5z8~Xnz+{elk2oAJ*0nn0|C4RFqSdSY0w(p}jX8f|<Q~XgS)%I`n}v~"
-        b"*URLxsV6qr~<mi;K)x{;6L;-WH!E})E3z&32*L5eozQM*U>GsK<)kg~UzXg=OrHG?)fkpCOPfZRT$E=SlzX7^P`OIg|^@Z(4"
-        b"m(@3Y#9WK9|5AQ-+hF5Me@$I6<)R;q+W48&e#L0FQONBqWPF3|#Y)I``N^O~k#5evgcDgEJE4G+c-2@d21yUr8Q^>U0w-Ex-"
-        b"${ROpuK1V{KRLo4*&kQ@{^(OJ0H1J$<}mVy<=*XS(B~j-{7R5`|8bi*j^0e|EA!#4*>Z~KntnMc@&ZjN<Rw?0d(8gmfr|ZIX"
-        b"jC6j(hXK_L{ApzHf8K8B`ESyZ;8Ituhnpy^ap3*jCo_DOI9PFt=Zb%wi-9-{bZDr%89gA|IDNFxk(4e}+jaPpD2l5WiVQ|0U"
-        b"i4l>IYckUpGM%Wl&+S;oyBURY&(_m3;}zX|uKq{>tIgggHs-0kr+euSI;Gqz+MKcPQYOj7joiqRHE(Dv^*x9!@jf;M=hH2lO"
-        b"XvL-ubepLeIL(YD(qwlc22x@&^F@`S>9}n?2fG$>{`Pf4M&5YP-r!q<Y4-<d;FE(GNpNJl};{-jhz3}2bG0OT;YS#W1(1ys$"
-        b"M`*FqB#-M0&;=aJuYUwojsxp%0;6xRz1VB;ZlqXErbjIP3e3dFpmM-WlYJrkfVoKr?({2|OkugXsRy!Gp^fVkn;y3POWjY-?"
-        b"93xDFe%mYJ~0E6h;f9vegLynRKyJ!zQHDcZ;wy@)M>5p>u&)q^!N8LQqTr0=naX0e79Z2zX3|(^2XiYVS7=g`-xFzxtxOSzW"
-        b"|gOZo?Dp1}L+?e7>9k%HUlegZUGn)%r%yfT(xaUW^a=FjCl~K@0KU!r2)NlH$TkQIy?c{SKjJLP$OV;YT<dd!lzg>EjF93zq"
-        b"nXPv*ya{m@^*$wH!3E}RU4NoQ>egC&@jI)8(6F&2BCEb|*|FFF)IIF$B(*2n#&_hc;?H7af`B*rHD5fXGFrJ}3xCqSExySdv"
-        b"g-e7xGEQ@!HGRBTAS$`{<%rlOn8~~-+IG26^WrWF^{Wn0nmzbX>_y;!Gfa!+S4NMyt)c4<lDJ-;n+!C{(V~HzZGIS^BUqw?}"
-        b"3{F38$phJoD&=q3B!j#En(Qq8EKzUemFBix@qo!5NN<h(2~7G!n67mag5}MKW>?||e`Y2o`7qAE0@RvOc0GU+ZSs991}L$p-"
-        b"pX%)HX9szt92gOUW{V-#3<9Or*EPCD?oX0^fg%MoT`s`B&cmainUBX0ZLuP8dr5bu(6ZwLxM^l(I=Yz_8!%Rky+0@Vuaz|`A"
-        b"DWl)W-{}e}Z$^znoF+Z=k)*Df`4HgCo`+e+%bGdDauwDHKuFd^waQYh(S&p`)_J;)HeHVS6zt?i+_%D`ffQD%ooJoKDVyT2+"
-        b"kS{%2M_DPZa@ezfYxwlNB*f)vY3ZJcttP3>>6zAA&zKQPR&$nFb7eg>SiJMI`7-~*TRNG9g#t{XO&z#G&7{-!#at(ts<w?R3"
-        b"nIIbrz^Z>>N)OUlF>3-4*v;GF-LeKVfVQjsZV|RQa_XnsZ0|4@A$z&`RTOI3xax;FqJ*!!dJzANj_KC^Cbj{L#g;EBluMcx5"
-        b"naffB&>`&%(dph9@SiNOzM|Ww%IjJ?+T%BV6lU$7r_?OJxlzK}Ckq!U*ZXfWLGa5;@HKA^KMMr%5&n#Um5h#vz72_u<uN~=h"
-        b"SJ+)aiRY>je(6WIYXu1A$>JsgCA(8@^1Nvx*x%&x54dW1DnMz_2;&`9{?4rQ(*t=&111+8!nT#Prhba(a8Wju(Euveac|g`8"
-        b"FSN`7_{@*pzYsr;hGKtP1;KVnUPQd&-EaXEEA;9;2EqIDf-8iQ;k#Qr{qbareLBTO7uMhu^>+^eVi8O+{GFe|Q;}ZTR(7vjh"
-        b"!Ti8Fi=EpW21ZRcAtHr^5!ECPypqJXn4>MVa{XSyTSBas=dT*~}YzL?^=zUOaz!Pp^MUDpA8E@MK^WW2#jQ^jY>h56=iPWly"
-        b"aOqtRz;I>u!Pvr=G65F?e|0GBDfxmXfinhr0GQlh5aU-4&$gf2|%qQY0bg#dqx9N`}y82v5))JTFG+KvHIoa-Mb3AAM%_LtG"
-        b"|9UTnL5V;;dDnNqUJ`EY8ynL~k?ZeRPEc@MC~1{V$Kc7*d?QS7pp@pTVW9tj^PL8Z-1~30uQK%QOcHyC^hIpx8*&$$9?P%ln"
-        b"l0t^QH7Q5?Bh>WAtrYAwHPn~zSxK<E(Rwi-`VT)4%%zXTV_yfNhiUnUl~CBJ$){Hz{rk}<2<syqK+dl=1$YbH2;QLG3NBi6+"
-        b"f}_5zCE0`7wwNu&+i~<%200;yI&`{zu4r-q+e(lzDI8%wUkuoMJ(mLC(|`cLjcgoVhkBr{9=DzEomCnKQ*3q_09<--pDIBxI"
-        b"oNue@xz<~OFOq=Wuc1=7zryp;JzQI{s&-fbQ(>6l_?u!oMB=8faX;d?jhY^PTwL;rhqh-^H$;Ok(2PNAen2FRM=*#vN=a!fk"
-        b"rwg=tKH<GrDVWfg_b<1kclXIBYsFOYWiCT#|3jgOH!pM}85?Kd>5q8c$RXG||5>d<7(t}Bgf?1HW50p~M`BZAXgZ5%@S^aeA"
-        b"iY=5|e+(z3!6_d&8A<0Ywm-r-(Bf?zI42t~e26M=(v9Eu?I3$Vlf~KUdt4+_DH}!ee*z_2C!+5IC<l`ve`H*Pk}jw9KuPOa_"
-        b"1<NmoGjtE*t~$fq<i`YR}TB{k11{op?f(n)@ilK$20y&JH4ls%pr=uhYi2OTG)&h8izd}_+qB!|2~la-A|tVt;*<6p^mEgM;"
-        b"gggXExhEZI|HzwbM(T_pcg@hC!d?gK)xIow2m#zY8Z*(!<NCe-ch|RjGO&*FL8hu|MOx-l2V2U48!0wp0V{{<~mh<XyQ&0#>"
-        b"vb@DFWB_CSe2$M{8eogq-Y+xW^HC4X>vzSE^YV1ChkY^8s5TmdFqjOf8%#`No?xZbD6*ydq6mgfjJ&&DNEU;DE?VQW$A)93d"
-        b"Aofrp8^pjUukvY=eR+&}16H%Sb5IX)#CsQKBN&oHNG9{z(-#jx;KcRayW?k1$%uYrs&Q|^wShg6X9Xa$&)$sK3vjEGE;o^h*"
-        b"e*|{fj>1!F_5t08(hX4Q)@%DO6OXowJo%CX12r$Iw#EUK+wCJqe*%?t1@sy{J67tm?kGon?%5wmz3c3Z1B{(<?;ra&P??fR)"
-        b"^qy?_`yIIc8G*u*1ra|`lDGGf+~5MW4fh{2CH0VW{-d^fh*sa8nHuFRw#*$7#_}WGrEWRIGYb0>X)uW)cRIi_)zI~jJ;CtAD"
-        b"Q!8ZC<&zVRgbYG}5-S?G5{S`qDz3ZJ74+Rl+O<mG+|TbogNk%u{^?lTL$CSBI}bWpXy#IVc*6k#JPwE>b5)O&_3N{dQXc{iw"
-        b"`MPO*ji{iC2Kq|Bh96-%%v-^=A}!Rj{cVETq+>iew+&WaERlNa^&;d3!Kj6loTLwZ1;8FjzX8M{u|rEI4WlShDlH@_ZkR-U#"
-        b"L;)17+#o%X}?d<Kq|9mv~D^(#m{lH5OF$-YFg_w;^z9GyY9vt5fV4H)OCFw(q4PxR%vV?s;XJSbp@v#|0Pwfbl(4KXtGPt5f"
-        b"TSyBE^!y(!9;DJ}6b}+G^I51E2Q3Uzqp$sFgLo8$2ww31<0Bc)<x_O*k*v*(;oA1d>BBisMS~Tz_gm2Z;}b;(xp3<|vD%3He"
-        b"4f}TG&%0qd6HQ0blm>*NM?P|qkkUBaIKg;!y}oHId76{ogUhl&;H{B^|<UgP98`D>fM~e3ktEglh%#Z;l2NkMOwPE@5|<Sw7"
-        b"iR0huED__w8cQA9Ne+e|p{+82tMXdawsC&2!*R4fHthMaw)1iQgXAZG5nc7Kl1F`xnn~neM@;#>m0s*lzpV!x*`>y$FVfQOe"
-        b"zXc#l0yHa(M<Pnp@iHC#gRylx8jlcqC$9&tZe?88QbxSx_JxM@Bef>qz9$wE5fdqeUZw^f#YDlRf~TiIpK4DuDXRitELQNL3"
-        b")hgJ03JdyR~3s~z@!1V?w1%2~z0u5?bF8Nlh>QPAxG##iZ@R&Vhx>Z=^_CUSZ|C0NG8qMj8L=9@2oRE%;smz)3MKuPssf(C`"
-        b"vTWcYlX*_-{5zm8bi<?cMa0d#9vrpk6=VGL^!-&G{$xj=Z>_gyvsRMPfuSGXANP`Dd0ixbGL=Lw>1imZ8P-iqdvYOm?S>6c#"
-        b"#c=1y4%mgURcZZ6Xs%2l=I}3QQ7r8IZ?glO{n%{D}PL<lKuU0FP;9ae$b!I*l2G9w*}*j!StCJwt0eiqx(L4vVd==+bH$+xE"
-        b"JFO_9xsdMRxA9XEXoUg@HYrz0=W<&$Dr$8Q*<w^V{Q?L0uo$-k)8p68=29G5L9w^K2&b$1HoEO^;5tal>b%^?lq6SD?Scy(j"
-        b"^Qf_yegS6h-b;#m|9*}jOQb>DtYmO%RSdQ1K=N<VubxUl)jr&!v<7{^4Z(!FwTznAEdY4T1jri1QSsBRD2WD@p$n2a+7;;Ct"
-        b"V`}vFIJ9B@7tm141d06ytnwM>pv@8U@YF(e|?f0+FaPe<A%a*&0hp{Ch!caV{Sx_gRyypAQ^<;^t{s9>=)$Ox0c$lta%@1Uq"
-        b"CdzudwLgCUBKmlOEB+`N-p4^d`!RfGls$@(2qJVndkpT6u^MvC-=MPUfP*i3P1^G)X-+Jw<Ad7P-=_eYft#NXV@lj8u}&P(f"
-        b"n<t@P2r0f0(Z0g`|n?Di_9Nv!I0YJ$q^nV4Lc$y$-|^|r7?QF-Hp%BUo1rbWPYaYPTz%S&te+T6^M+SW4Gc-=Dq*?1)|>sA~"
-        b"FjnD5zMOV>vGsu{?+g9sYWL{37f>KhH;NPd!AWJ9W8H&yyHb)hQ=GH3@G&f8m?=cfp}&<#hCvmB})N;6BTyKxd{fM&Z@-^J|"
-        b">?bC~i_eF+_looJtb7)!FNNWABEdGw8&UU<>(0U-lxVaV*m4~bb)<6$mF&9uAD@bdv5ymp941=BdFCmdb+IpicP%1W~G?tR`"
-        b"3pWpk`si3B%a``+-=C0D6x7;cl-^Z|i3%rf*P0imvuWv5L?*Hj@8mBBDR%i>5CZof=qo3i2St=2A5j7Z@z>%34QaIV&Cw2g("
-        b"^-D|pKF%JVIYEZyW6BvrHW{!TslopXM`f-%BZALSn~2VSjC)l1o{JUm(`OcQR0{ZPopk&CsOO9?xeP}<a$4HZy6@-IY2`fYR"
-        b"ldFZ|H^4~4{f>DIqjszJf{BJX^Bh>Z_PfZwW5mozTD|QPJ0jOV{AeuabDXB=390+uT<1zB<KIF^Rhsz`@kMMFWy`8si=NlR+"
-        b"7pB@X(H*mtl}e7T@|Gs9VF8s@In)Ot$uU+nlxGEN=SG*4-}ud|a6Cg*s;oTDBqqMyY0g9|smQNzT)kOfaYyPoJ|gh5H0;-aq"
-        b"nmHnBw2vpt>dLG_HAvZsng>v=XpdHWn0p3P{c=4E6&`~4%f-Li;Fk7w^BhnTsbZ*z<yQIPc1w{RtbE&dCnQ18w>x&Zr={{QF"
-        b"vLH)cGsuym2XAj6f*5^M>W)r_pR``Yd#AlvX8+M^RDo@zPsP;rC%Z+7rbl=dc6Tklr^+z<y+dAe%7-a^7?K@!g?a?nmaidK3"
-        b"mW*@N<1K|g!JW@rp1&<yM5f=h`xdTvo|oC42fu7b`Zec>sn}Sv<}Z2wG(JA9_fPhcDPNd%VCjY_?~@sEaRy9SkU*YWslnLqp"
-        b"T@_h_5R7;AtfXyZ?Dr$dY}7Z#Qd=x3P}zIjKnG4KaG!1>-`gNVCyE8AyWP)#uLwlx#Q_XAyPdT^ZnEK__W?X+0*Sb?1p**0B"
-        b";xOCDoXU`POt@UXhyZ0@?lhkNDyL&v)oQE={*YD`O+h0<2$d(RyDv@tcaoV0(@$x486oD~;XL%Zet>P1?2iMp}6M?Qe`p7d!"
-        b"j#MPrTX@~^gd+2_OM>~aGh2LTb;(dqTPioLb%yz1?5Hj&-NP~KP3&Wyc(D#G5M{V6N_O%&((NOOCW?a+<z_50uKO)|vC^QJ`"
-        b"?{B+CPMkD<Pi+scCzmKiiKV~HDf2?nx_x=3;{(sXlSVR"
-    )
-
-    return run_small_degree_lp()
-
-
-# ============================================================================
-# Stage 4: Global Gaussian covariance + ordered base closures for
-#          (2, 9.9), (3, 8.3), (2, 8.3), (3, 9.7), and (2, 9.7)
-# ============================================================================
-def stage_gaussian_covariance_closures():
-
-
-    def check(condition, message):
-        if not condition:
-            raise RuntimeError(message)
-
-
-    def ceilq(x):
-        return -(-x.numerator // x.denominator)
-
-
-    def up_power(x, exponent):
-        x, exponent = F(x), F(exponent)
-        check(x >= 0 and exponent >= 0, "power domain")
-        if not exponent:
-            return F(1)
-        if not x or exponent.denominator == 1:
-            return x ** exponent.numerator
-        grid = 1 << 24
-        n, d = exponent.numerator, exponent.denominator
-        top, bot = x.numerator**n * grid**d, x.denominator**n
-        v = top // bot
-        if d == 2:
-            k = isqrt(v)
-        else:
-            lo, hi = 0, 1 << ((v.bit_length()+d-1)//d)
-            while hi-lo > 1:
-                mid = (hi+lo)//2
-                if mid**d <= v:
-                    lo = mid
-                else:
-                    hi = mid
-            k = hi if hi**d <= v else lo
-        return F(k + (k**d * bot < top), grid)
-
-
-    # Log enclosures in integer units. Each increment bounds log(1+1/k).
-    LOG_UNIT = 1 << 40
-    MANTISSA = 1 << 15
-
-
-    @lru_cache(None)
-    def log_tables():
-        low, high = [0], [0]
-        for k in range(MANTISSA, 2*MANTISSA):
-            low.append(low[-1] + LOG_UNIT*(2*k-1)//(2*k*k))
-            high.append(high[-1] + (LOG_UNIT+k-1)//k)
-        return low, high
-
-
-    def logs(x):
-        x = F(x)
-        p, q = x.numerator, x.denominator
-        check(p > 0, "log domain")
-        e = p.bit_length()-q.bit_length()
-        if e >= 0:
-            q <<= e
-        else:
-            p <<= -e
-        if p < q:
-            p *= 2
-            e -= 1
-        k, rem = divmod((p-q)*MANTISSA, q)
-        low, high = log_tables()
-        l2, h2 = low[-1], high[-1]
-        return (low[k] + e*(l2 if e >= 0 else h2),
-                high[k+bool(rem)] + e*(h2 if e >= 0 else l2))
-
-
-    def exp_up(bound):
-        # Find a dyadic number whose certified lower log exceeds bound (in log units).
-        scale = 1 << 18
-        lo, hi = 0, scale
-        while logs(F(hi,scale))[0] < bound:
-            hi *= 2
-        while hi-lo > 1:
-            m = (hi+lo)//2
-            if logs(F(m,scale))[0] >= bound:
-                hi = m
-            else:
-                lo = m
-        return F(hi,scale)
-
-
-    ROW_MESH = 192
-
-
-    @lru_cache(None)
-    def angular_rows(a,b):
-        """(right endpoint of s-bin, lower n*L throughout bin, in log units)."""
-        n = a*b
-        anchor = F(9,10) if a == 2 else F(4,5)
-        croot = F(1) if a == 2 else F(1817,2000)
-        check(a == 2 or F(4,3)*croot**3 <= 1, "frame coefficient")
-        c = (F(logs(factorial(2*n-1)//factorial(n-1))[0], n)
-             - LOG_UNIT*sum(F(1,k) for k in range(1,n)) - 2*logs(1+anchor)[1])
-        delta_first = 45 if a == 2 else 35
-        check(factorial(a)*F(delta_first,64)**a <= 1, "cell scaling enclosure")
-        deltas = [F(j,64) for j in range(delta_first,65)]
-        out = []
-        for j in range((b-1)*ROW_MESH):
-            ell = croot*(1+F(j,ROW_MESH))
-            def at(d):
-                return (logs(d+ell)[0] + d*d/ell*logs(1+ell/d)[0]
-                        - 2*LOG_UNIT*(d-anchor)/(1+anchor))
-            low = n*(c + min(at(d) for d in deltas) - F(16*LOG_UNIT,8*64**2))
-            out.append((F(j+1,ROW_MESH),low.numerator//low.denominator))
-        return out
-
-
+def affine_examples(profiles):
+    check = top_check
     def orbit_sizes(b):
         return (8,7,6,4) if b == 8 else (9,8,7,3)
-
-
-    def convex_cap(s, power):
-        k = s.numerator//s.denominator
-        return k + (s-k)**power
-
-
-    @lru_cache(None)
-    def base_envelope(a,b,z):
-        """Affine upper bounds on the mean of the four log denominators."""
-        alphas = [F(k-1,b-1) for k in orbit_sizes(b)]
-        data = []
-        for s, lower in angular_rows(a,b):
-            factors = [alpha*(z+s)+(1-alpha)*max(1,z) for alpha in alphas]
-            data.append((logs(prod(factors))[1], lower))
-        # Each pair (r,c) represents 100 log K <= r log R + c.
-        return [(r,max(100*v-r*l for v,l in data)) for r in range(0,81,2)]
-
-
-    def large_check(a,b,start):
-        low = logs(start)[0]
-        env = base_envelope(a,b,F(1))
-        expected_slope = {(2,9): 34, (3,8): 26, (2,8): 40}[a, b]
-        env_map = dict(env)
-        check(env_map[expected_slope] <= (100 - expected_slope) * low,
-              "large half-line {} {} {} slope {}/100".format(a, b, start, expected_slope))
 
 
     def group(b):
@@ -5600,169 +3045,6 @@ def stage_gaussian_covariance_closures():
         return gs,profile
 
 
-    def four_tile(t, closed):
-        W = [[F(1) if i==j else t if abs(i-j)==1 or (closed and abs(i-j)==3)
-              else F(0) for j in range(4)] for i in range(4)]
-        best = F(0)
-        for i in (0,1):
-            rest = [j for j in range(4) if j!=i]
-            S = [[W[j][k]+F(10,11)*W[j][i]*W[i][k] for k in rest] for j in rest]
-            a,b,c = (S[j][j] for j in range(3))
-            u,v,w = S[0][1], S[0][2], S[1][2]
-            squares = (a*w*w,b*v*v,c*u*u)
-            best = max(best,a*b*c+sum(squares)+2*u*v*w)
-        return best
-
-
-    TILE_MESH = 256
-
-
-    @lru_cache(None)
-    def tile_table(a):
-        out = {k:[] for k in range(2,10)}
-        for i in range(TILE_MESH+1):
-            t = F(i,TILE_MESH)
-            x = t*t
-            pair = 1+a*x
-            path = max(pair,1+2*a*x*x)
-            triangle = 1+a*x+2*a*x*x
-            four = closed_four = F(1)
-            if a==2:
-                z = F(6,5)*x
-                path = max(path,(1+z)**2+z*z)
-                triangle = max(triangle,(1+z)**2+(t+z)**2)
-                four,closed_four = four_tile(t,False),four_tile(t,True)
-            path_values = [F(1)]
-            for j in range(1,10):
-                path_values.append(max([path_values[-1]]+
-                                       [path_values[j-k]*v for k,v in
-                                        ((2,pair),(3,path),(4,four)) if j>=k]))
-                if j>=2:
-                    term = triangle if j==3 else closed_four if j==4 else 1
-                    out[j].append(max(term,path_values[j]))
-        check(all(values==sorted(values) for values in out.values()), "monotone tile tables")
-        return out
-
-
-    def cap_type(a,t,U):
-        lengths = sorted(set(t))
-        tab = tile_table(a)
-        def cutoff(j,budget):
-            if budget < 1:
-                return F(0)
-            k = bisect_right(tab[j],budget)
-            return F(min(k,TILE_MESH),TILE_MESH)
-        if len(lengths)==1:
-            j = t[0]
-            budget = up_power(U,F(1,len(t)))
-            return cutoff(j,budget)**sum(t)
-        check(len(lengths)==2 and t[0]==2 and len(t)==2,"mixed cycle families")
-        j = t[1]
-        best = F(0)
-        for i in range(TILE_MESH):
-            if tab[2][i] > U:
-                break
-            best = max(best,F(i+1,TILE_MESH)**2*cutoff(j,U/tab[2][i])**j)
-        return best
-
-
-    def row_cap(a,b,U):
-        """Log majorization from products of the largest entries in each row."""
-        eu = F(27183,10000)
-        check(sum(F(1,factorial(i)) for i in range(10))+F(11,10*factorial(10)) < eu,
-              "exponential enclosure")
-        prev,values = F(1),[]
-        for d in range(1,b):
-            k = d+1
-            c = F(1+a*d)
-            if k>=3:
-                harm = sum(F(1,i) for i in range(1,a))
-                projected = F(factorial(a*k+a-1),factorial(a-1)*factorial(a)**k)
-                c = max(c,projected/up_power(eu,a*k*harm))
-            now = min(prev,min(F(1),(U-1)/a)*prev,U/c)
-            values.append(now/prev)
-            prev = now
-        return sum(values)
-
-
-    @lru_cache(None)
-    def energy_grid(a,b):
-        return [(ceilq(convex_cap(s,a)*LOG_UNIT),lo) for s,lo in angular_rows(a,b)]
-
-
-    def mean_energy(a,b,U,logU):
-        H = row_cap(a,b,U)
-        best = H
-        rounded = ceilq(H*LOG_UNIT)
-        for r in (12,16,20,22,24,26,30,36,40):
-            excess = max(100*min(rounded,d)-r*lo for d,lo in energy_grid(a,b))
-            best = min(best,F(r*logU+excess,100*LOG_UNIT))
-        return best
-
-
-    def matching_ratio(a,U):
-        best = F(0)
-        for j in range(5):
-            if (1+a)**j > U:
-                continue
-            for h in range(5-j):
-                t = min(F(1),(up_power(U/(1+a)**j,F(1,h))-1)/a) if h else F(0)
-                total = j+h*t
-                if total:
-                    val = comb(j,2)+j*h*t+comb(h,2)*t*t
-                    best = max(best,val/total)
-        return best
-
-
-    @lru_cache(None)
-    def interval_bound(a,b,U):
-        _, profile = action(b)
-        caps = {t:cap_type(a,t,U) for t in profile}
-        for t in caps:
-            rank = sum(j//2 for j in t)
-            exponent = F(sum(t),2) if t[0]==t[-1] else F(rank)
-            caps[t] = min(caps[t],up_power((up_power(U,F(1,rank))-1)/a,exponent))
-        limits = {t:profile[t]*caps[t] for t in profile}
-        hi = logs(U)[1]
-        if b==8:
-            k = matching_ratio(a,U)
-            limits[2,2] = min(limits[2,2],4*k*mean_energy(a,b,U,hi),
-                                7*k*(U-1)/(a+a*a*k))
-        best = sum(limits.values())
-        p = F(1,a)
-        exponent = 1-F(8,b)*p
-        for z in (F(1,2),F(3,4),F(1)):
-            rhs = exp_up(F(min(r*hi+c for r,c in base_envelope(a,b,z)),100))-z**4
-            check(rhs>=0,"identity charge")
-            charges = {t:1/(up_power(1/z,F(4*(b-sum(t)),b))*
-                            up_power(caps[t],exponent)) for t in profile}
-            mass = F(0)
-            for t in sorted(profile,key=charges.get):
-                take = min(limits[t],rhs/charges[t])
-                mass += take
-                rhs -= take*charges[t]
-            best = min(best,mass)
-        return best
-
-
-    def cover(a,b,start):
-        _,profile = action(b)
-        t0 = F(1,32)
-        near = F(0)
-        for t,n in profile.items():
-            rank = sum(j//2 for j in t)
-            near += n*(t0/(a*rank))**rank
-        check(near<=t0,"initial interval")
-        large_check(a,b,F(start))
-        def visit(left,right,depth):
-            if interval_bound(a,b,right)<=left-1:
-                return 1
-            check(depth<18,"uncovered interval {} {} [{}, {}]".format(a,b,left,right))
-            middle = (left+right)/2
-            return visit(left,middle,depth+1)+visit(middle,right,depth+1)
-        return visit(1+t0,F(start),0)
-
-
     def gmul(z,w):
         r,s = z
         h,k = w
@@ -5795,7 +3077,7 @@ def stage_gaussian_covariance_closures():
         return sum(prod(factorial(j) for j in alpha)*sq(c) for alpha,c in coeff.items())
 
 
-    def opposed_blocks(a,b,window):
+    def opposed_blocks(a,b,expected):
         gs,_ = action(b)
         n = 4 if a==2 else 2
         g = next(h for h in gs if cycle_type(h)==(2,)*n)
@@ -5815,7 +3097,7 @@ def stage_gaussian_covariance_closures():
             W[i][j] = W[j][i] = 2
         total = sum(prod(W[i][j] for i,j in enumerate(h)) for h in gs)
         ratio = F(per,(p*q)**n)
-        check(window[0]<ratio<window[1] and total<=per,"in-window complex PSD test")
+        check(ratio==expected and total<=per,"opposed complex PSD test")
         return ratio
 
 
@@ -5876,143 +3158,20 @@ def stage_gaussian_covariance_closures():
         check(total<=per*grid**b,"dense phase-sensitive PSD test")
 
 
-    def close_agl23():
-        pts = [(x, y) for x in range(3) for y in range(3)]
-        idx = {p: i for i, p in enumerate(pts)}
-        gs = []
-        for a00, a01, a10, a11 in product(range(3), repeat=4):
-            if (a00*a11 - a01*a10) % 3 == 0:
-                continue
-            for tx, ty in pts:
-                gs.append(tuple(idx[((a00*x + a01*y + tx) % 3, (a10*x + a11*y + ty) % 3)] for x, y in pts))
-        check(len(set(gs)) == len(gs) == 432, 'AGL(2,3) order')
-        stab = gs
-        for bpt, expected_orb in ((0, 9), (1, 8), (3, 6)):
-            check(len({g[bpt] for g in stab}) == expected_orb, 'AGL(2,3) base orbit')
-            stab = [g for g in stab if g[bpt] == bpt]
-        check(len(stab) == 1 and len({(g[0], g[1]) for g in gs}) == 72, 'AGL(2,3) double transitivity')
-        profile = Counter(cycle_type(g) for g in gs)
-        check(profile.pop(()) == 1, 'AGL(2,3) identity')
-
-        def env(a, z):
-            alphas = [F(k - 1, 8) for k in (9, 8, 6)]
-            data = []
-            for s, lower in angular_rows(a, 9):
-                factors = [alpha*(z + s) + (1 - alpha)*max(1, z) for alpha in alphas]
-                data.append((logs(prod(factors))[1], lower))
-            return [(r, max(100*v - r*l for v, l in data)) for r in range(0, 81, 2)]
-
-        def k_up(a, z, U):
-            hi = logs(U)[1]
-            best = min((r*hi + c + 99)//100 for r, c in env(a, z))
-            return exp_up(best)
-
-        leaf_counts = {}
-        for a, R0 in ((3, 11), (2, 9)):
-            low0 = logs(R0)[0]
-            check(any(c <= (100 - r)*low0 for r, c in env(a, F(1))), f'AGL(2,3) half-line a={a}')
-            t0 = F(1, 2)
-            check(sum(cnt * (t0 / (a * sum(j//2 for j in typ)))**sum(j//2 for j in typ)
-                      for typ, cnt in profile.items()) <= t0, f'AGL(2,3) near-one a={a}')
-            eta = F(2, 3*a)
-            todo = [(1 + t0, F(R0), 0)]
-            leaves = 0
-            while todo:
-                L, U, depth = todo.pop()
-                caps = {}
-                for typ, cnt in profile.items():
-                    m = sum(typ)
-                    r = sum(j//2 for j in typ)
-                    x = max(F(0), (up_power(U, F(1, r)) - 1)/a)
-                    e_m = F(m, 2) if len(set(typ)) == 1 else F(r)
-                    N = min(F(1), up_power(x, e_m))
-                    if len(set(typ)) == 1 or (len(typ) == 2 and typ[0] == 2):
-                        N = min(N, cap_type(a, typ, U))
-                    caps[typ] = (cnt, N)
-                best_sum = sum(cnt*N for cnt, N in caps.values())
-                for z in (F(1, 2), F(3, 4), F(1)):
-                    rhs = k_up(a, z, U) - z**3
-                    if rhs <= 0:
-                        best_sum = F(0)
-                        break
-                    items = []
-                    for typ, (cnt, N) in caps.items():
-                        m = sum(typ)
-                        k_val = up_power(N, 1 - eta) * up_power(1/z, F(9 - m, 3))
-                        items.append((k_val, cnt*N))
-                    items.sort(reverse=True)
-                    rem, tot = rhs, F(0)
-                    for k_val, cap_v in items:
-                        if rem <= 0:
-                            break
-                        take = min(cap_v, rem*k_val)
-                        tot += take
-                        rem -= take/k_val
-                    best_sum = min(best_sum, tot)
-                if best_sum <= L - 1:
-                    leaves += 1
-                else:
-                    check(depth < 12, f'AGL(2,3) interval stalled a={a} [{L},{U}]')
-                    mid = (L + U)/2
-                    todo.extend([(mid, U, depth + 1), (L, mid, depth + 1)])
-            leaf_counts[a] = leaves
-        return leaf_counts
+    for a,b,value in ((2,9,81),(3,8,36),(2,8,81)):
+        check(action(b)[1]=={t:n for t,n in profiles[b,3 if b==8 else 9].items() if t},
+              "affine/projective action cross-check")
+        opposed_blocks(a,b,value)
+        for noise in (1,3):
+            private_noise(a,b,noise)
+        dense_phases(a,b)
+    return 12
 
 
-    def run_gaussian_covariance():
-        closed = set()
-        summary = []
-        expected_leaves = {(2, 9): 8, (3, 8): 12, (2, 8): 88}
-        n_psd = 0
-        for a, b, high, lo, hi in (
-                (2, 9, 40, F(40), F(1957, 16)),
-                (3, 8, 32, F(6850277, 2097152), F(1908143, 32768)),
-                (2, 8, 24, F(1433, 256), F(74663, 512))):
-            leaves = cover(a, b, high)
-            check(leaves == expected_leaves[a, b], f'Stage 4 leaf count {(a, b)}')
-            ratio = opposed_blocks(a, b, (lo, hi))
-            n_psd += 1
-            for noise in (1, 3):
-                private_noise(a, b, noise)
-                n_psd += 1
-            dense_phases(a, b)
-            n_psd += 1
-            gid = 3 if b == 8 else 9
-            closed.add((b, gid, a))
-            summary.append(f'({a},{b}.{gid}):{leaves}L/R={ratio}')
-        agl23_leaves = close_agl23()
-        check(agl23_leaves[3] == 3 and agl23_leaves[2] == 3, 'AGL(2,3) leaf counts')
-        closed.add((9, 7, 3))
-        closed.add((9, 7, 2))
-        summary.append(f'(3,9.7):{agl23_leaves[3]}L')
-        summary.append(f'(2,9.7):{agl23_leaves[2]}L')
-        print(f'[Stage 4] Gaussian covariance + ordered base: 5/5 closed on [1,inf) '
-              f'({", ".join(summary)}; {n_psd} PSD instances)')
-        return closed, n_psd
-    return run_gaussian_covariance()
-
-
-# ============================================================================
-# Stage 5: Global Gaussian covariance + concave hull + sharp 5-transitivity
-#          closure for M_12 at a=3 and a=2
-# ============================================================================
-def stage_mathieu12_closure():
-
-
-    def check(condition, message):
-        if not condition:
-            raise RuntimeError(message)
-
-
+def mathieu_examples():
+    check = top_check
     N = 12
     ORDER = 95040
-    UNIT = 1 << 28
-    LOG = 1 << 40
-    MESH = 64
-    SIGMA = 256
-    TILE = 256
-    TILE_UNIT = 1 << 18
-    CENTER = F(17, 20)
     GENERATORS = (
         "010200040503070806090a0b", "000306020508010407090a0b",
         "000804050106070302090a0b", "090102060504030807000a0b",
@@ -6024,81 +3183,6 @@ def stage_mathieu12_closure():
         (4, 4): 2970, (4, 8): 11880, (5, 5): 9504, (6, 6): 7920,
         (11,): 17280,
     }
-
-
-    def ceiling(n, d):
-        return -((-n) // d)
-
-
-    def upper(x, scale=UNIT):
-        x = F(x)
-        return F(ceiling(x.numerator*scale, x.denominator), scale)
-
-
-    def lower(x, scale=UNIT):
-        x = F(x)
-        return F(x.numerator*scale // x.denominator, scale)
-
-
-    def root_floor(n, d):
-        check(n >= 0 and d >= 1, "root domain")
-        if n < 2 or d == 1:
-            return n
-        if d == 2:
-            return isqrt(n)
-        x = 1 << ceiling(n.bit_length(), d)
-        while True:
-            y = ((d-1)*x + n//x**(d-1))//d
-            if y >= x:
-                check(x**d <= n < (x+1)**d, "integer root")
-                return x
-            x = y
-
-
-    @lru_cache(maxsize=8192)
-    def power(x, exponent):
-        x, exponent = F(x), F(exponent)
-        check(x >= 0 and exponent >= 0, "upper power domain")
-        p, q = exponent.numerator, exponent.denominator
-        if p == 0:
-            return F(1)
-        num, den = x.numerator**p * UNIT**q, x.denominator**p
-        h = root_floor(num//den, q)
-        return F(h + (h**q*den < num), UNIT)
-
-
-    def log_kernel(n, d):
-        """Interval in units of 1/LOG for log(n/d), where 1 <= n/d <= 2."""
-        check(d <= n <= 2*d, "reduced logarithm")
-        a, b = LOG*(n-d), n+d
-        low, high = a//b, ceiling(a, b)
-        low2, high2 = low*low//LOG, ceiling(high*high, LOG)
-        x, y, lo, hi = low, high, 0, 0
-        for j in range(1, 28, 2):
-            lo += 2*x//j
-            hi += ceiling(2*y, j)
-            x, y = x*low2//LOG, ceiling(y*high2, LOG)
-        return lo, hi+1
-
-
-    LOG_TWO = log_kernel(2, 1)
-
-
-    def logs(x):
-        x = F(x)
-        check(x > 0, "positive logarithm")
-        n, d = x.numerator, x.denominator
-        k = n.bit_length() - d.bit_length()
-        if k >= 0:
-            d <<= k
-        else:
-            n <<= -k
-        if n < d:
-            n *= 2
-            k -= 1
-        lo, hi = log_kernel(n, d)
-        a, b = LOG_TWO if k >= 0 else reversed(LOG_TWO)
-        return lo+k*a, hi+k*b
 
 
     def cycle_type(g):
@@ -6159,222 +3243,6 @@ def stage_mathieu12_closure():
         # fixes >=5 points; hence no proper nonempty subproduct of the four disjoint transpositions
         # of witness_24 lies in M_12 (each such subproduct fixes at least 6 points).
         check(sum(witness_24[j] == j for j in range(N)) == 4, "four-transposition fixed count")
-
-
-    @lru_cache(None)
-    def star(a, k):
-        if k == 2:
-            return F(1+a)
-        eu, half = F(27183, 10000), F(164873, 100000)
-        if a == 2:
-            c = F(k, k+1)
-            check((1-c*c)*(1+c*c)**k >= 1 and
-                  (2*k+1)**(2*k+1) >= 2**k*(k+1)**(2*k+2), "two-plane tilt")
-            g = factorial(2*k+1)/eu**(2*k)
-        else:
-            g = factorial(3*k)*F(3, 4)**k/half**(9*k)
-        return max(F(1+a*(k-1)), lower(g))
-
-
-    def row_ratios(a, U):
-        previous = F(1)
-        vals = []
-        for j in range(1, N):
-            v = min(previous, U/star(a, j+1), (U-1)/(a*j))
-            check(v > 0, "positive prefix envelope")
-            vals.append(v/previous)
-            previous = v
-        return vals
-
-
-    @lru_cache(None)
-    def cycle_constants(a):
-        """Lower bounds for a rotated cycle at each scalar power."""
-        bounds = [[] for j in range(N+1)]
-        tuned = []
-        for k in map(F, ("5/4","3/2","2","5/2","3","4","6","8","12","20")):
-            theta = 2*a/(k*(k+2))
-            if theta <= 1:
-                tuned.append((a*(1-theta), theta*k, theta*k*k))
-        for i in range(TILE):
-            w = F(i, TILE)
-            x = w*w
-            pair = 1+a*x
-            path = max(pair, 1+2*a*x*x, star(a, 3)*x*x)
-            triangle = max(path, 1+a*x+2*a*x*x)
-            for W, B, V in tuned:
-                path = max(path, 1+(W+B)*x, 1+2*B*x+V*x*x)
-                triangle = max(triangle, 1+(W+2*B)*x+V*x*x)
-            tiles = ((2, int(pair*TILE_UNIT)), (3, int(path*TILE_UNIT)))
-            dp = [TILE_UNIT]
-            for j in range(1, N+1):
-                value = max([dp[-1]] + [dp[j-s]*c//TILE_UNIT for s,c in tiles if s<=j])
-                dp.append(value)
-                if j == 3:
-                    value = max(value, int(triangle*TILE_UNIT))
-                bounds[j].append(value**8)
-        out = {}
-        for j in range(2, N+1):
-            for p in range(1, 25):
-                factor = TILE**(j*p)
-                val = min(factor*b//h**(j*p) for h,b in enumerate(bounds[j], 1))
-                out[j,p] = F(root_floor(val, 8), TILE_UNIT)
-        return out
-
-
-    @lru_cache(None)
-    def type_constants(a, typ):
-        data = cycle_constants(a)
-        return tuple(prod(data[j,p] for j in typ) for p in range(1,25))
-
-
-    def individual(a, typ, U):
-        m, r = sum(typ), sum(j//2 for j in typ)
-        e = F(m, 2) if typ[0] == typ[-1] else F(r)
-        bound = power(min(1, (power(U, F(1,r))-1)/a), e)
-        for p,c in enumerate(type_constants(a,typ), 1):
-            if c > U and (U/c)**8 < bound**p:
-                bound = min(bound, power(U/c, F(8,p)))
-        return bound
-
-
-    @lru_cache(None)
-    def angular_table(a):
-        m = a*N
-        radial = F(logs(factorial(2*m-1)//factorial(m-1))[0], m*LOG)
-        C = radial - sum(F(1, j) for j in range(1,m))
-        constant = (C*LOG - 2*logs(1+CENTER)[1]).__floor__()
-        lam = F(1) if a == 2 else F(9,10)
-        start = root_floor(SIGMA**a//factorial(a), a)
-        bands = []
-        for h in range(start, SIGMA):
-            s, v = F(h, SIGMA), F(h+1, SIGMA)
-            cost = (2*LOG*(v-CENTER)/(1+CENTER)).__ceil__()
-            bands.append((s, logs(v)[1], cost, h*h))
-        table = []
-        for i in range((N-1)*MESH + 1):
-            Z = lam*(1+F(i,MESH))
-            terms = []
-            for s, logv, cost, h2 in bands:
-                ell = logs(s+Z)[0]
-                terms.append(constant-cost+ell+h2*Z.denominator*(ell-logv)//(SIGMA**2*Z.numerator))
-            # The true minimum is increasing in the row mass.
-            table.append(max(table[-1], min(terms)) if table else min(terms))
-        return table
-
-
-    @lru_cache(None)
-    def concentrated(a, p, i):
-        # Fixed right endpoint t=i/MESH of the angular row-mass bin.
-        j,r = divmod(i,MESH)
-        return j + power(F(r,MESH), a*p)
-
-
-    def mean_cap(a, p, H, Hrow, logU):
-        """Upper concave hull of rational row bounds, with integer coordinates."""
-        check(p >= F(1,a), "moment exponent")
-        table = angular_table(a)
-        end = min((N-1)*MESH, (MESH*Hrow).__ceil__())
-        hull = []
-        for i in range(end):
-            x = table[i]
-            y = (UNIT*min(H, concentrated(a,p,i+1))).__ceil__()
-            if hull and x == hull[-1][0]:
-                y = max(y,hull.pop()[1])
-            while len(hull) >= 2:
-                x0,y0 = hull[-2]
-                x1,y1 = hull[-1]
-                if (y1-y0)*(x-x1) > (y-y1)*(x1-x0):
-                    break
-                hull.pop()
-            hull.append((x,y))
-        xbar = F(logU, a*N)
-        check(hull and xbar >= hull[0][0], "angular row-hull domain")
-        for (x0,y0),(x1,y1) in zip(hull,hull[1:]):
-            if xbar <= x1:
-                return upper((y0+(xbar-x0)*(y1-y0)/(x1-x0))/UNIT)
-        return F(hull[-1][1],UNIT)
-
-
-    def fill(bounds, costs):
-        # K is the reciprocal of a lower price. Unit total budget is available.
-        left, total = F(1), F(0)
-        for typ in sorted(bounds, key=costs.__getitem__, reverse=True):
-            K = costs[typ]
-            amount = min(bounds[typ], left*K)
-            total += amount
-            left -= amount/K
-            if not left:
-                break
-        return total
-
-
-    def interval_upper(a, U):
-        ratios = row_ratios(a, U)
-        logU = logs(U)[1]
-        @lru_cache(None)
-        def H(p):
-            return sum(power(y,p) for y in ratios)
-        @lru_cache(None)
-        def D(p):
-            return mean_cap(a, p, H(p), H(F(1,a)), logU)
-        caps = {t: individual(a,t,U) for t in CENSUS}
-        bounds = {t:n*caps[t] for t,n in CENSUS.items()}
-        invol = (2,)*4
-        for p in (F(1,2),F(1),F(3,2),F(2)):
-            pairs = (8*D(p)**2 + 2*D(2*p))/990
-            bounds[invol] = min(bounds[invol], CENSUS[invol]*pairs*power(caps[invol], 1-p/2))
-        for typ in ((4,4),(5,5)):
-            m, r = sum(typ), typ[0]-1
-            for p in (F(1,2),F(1),F(m,2*r)):
-                e = m/(2*p)-r
-                h = H(p)
-                x = min(F(1), power(caps[typ], 2*p/m), h*e/(e+r-1))
-                factor = power(x,e)*(h-x)**(r-1)
-                value = N*D(p)*CENSUS[typ]*factor/prod(range(N-r,N+1))
-                bounds[typ] = min(bounds[typ],value)
-        best = sum(bounds.values())
-        log_ratio = F(logU, logs(1+a)[0])
-        for p in (F(1,2),F(3,4),F(1),F(6,5)):
-            mean = D(p)
-            for z in (F(2,5),F(3,5),F(4,5),F(1)):
-                def denominator(aligned):
-                    return prod(((11-j)*(z+mean)+j*aligned)/11 for j in range(5))
-                I = z**5/denominator(z)
-                costs = {}
-                for typ, cap in caps.items():
-                    s = sum(typ)
-                    beta = min(F(j//2,j) for j in typ)
-                    moved = power(min(F(1),log_ratio/(s*beta)), min(F(1),p))
-                    aligned = ((N-s)*z + s*moved)/N
-                    K = denominator(aligned)*power(1/z, F(5*(N-s),N))
-                    K *= power(cap, 1-F(5,6)*p)*(1-I)
-                    costs[typ] = upper(K)
-                best = min(best, fill(bounds,costs))
-        return best
-
-
-    def cover(a):
-        # Near one use the rotated maximum matching without angular estimates.
-        t = F(1,8)
-        ranks = [(sum(j//2 for j in typ), n) for typ,n in CENSUS.items()]
-        check(sum(n*(t/(a*r))**r for r,n in ranks) <= t, "near-one certificate")
-        count = 0
-        def segment(L,U,depth):
-            nonlocal count
-            B = interval_upper(a,U)
-            if B <= L-1:
-                count += 1
-                return
-            check(depth < 16, f"uncovered interval at a={a}, [{L},{U}]")
-            mid = (L+U)/2
-            segment(L,mid,depth+1)
-            segment(mid,U,depth+1)
-        while 1+t < ORDER:
-            u = min(2*t, F(ORDER-1))
-            segment(1+t,1+u,0)
-            t = u
-        return count
 
     def gmul(z, w):
         x,y = z
@@ -6452,8 +3320,7 @@ def stage_mathieu12_closure():
 
 
     def psd_checks(a):
-        tests, inside = 0, 0
-        L,U = (F(49,4),F(25637,32)) if a==2 else (F(1689,64),F(3490605,8192))
+        tests = 0
         for noise in (0,1,2):
             for phases in ((0,0,0,0),(0,1,0,1),(1,1,1,1)):
                 pieces = [pair_block(a,phase,noise) for phase in phases]
@@ -6463,9 +3330,7 @@ def stage_mathieu12_closure():
                 if noise == 0 and not any(phases):
                     expected = (81, 2) if a == 2 else (256, F(82,81))
                     check((R,total) == expected, "interior cancellation example")
-                inside += L < R < U
                 tests += 1
-        check(inside >= 3, "PSD witnesses inside the former open interval")
         for h in (0,1,2,3):
             # Repeated vector per cell, shared direction plus an imaginary private component.
             q = [comb(a,j)**2*factorial(a-j)*h**(2*(a-j)) for j in range(a+1)]
@@ -6508,35 +3373,14 @@ def stage_mathieu12_closure():
             vec.extend(columns)
             cells *= h**(2*a)
         check(ORDER*cells <= gram_per(vec), "dense unit reciprocal weights")
-        return tests+1, inside
+        return tests+1
 
 
-    def run_mathieu12():
-        check(9*LOG <= 4*29*3**29, 'logarithm tail reserve')
-        eu = F(27183, 10000)
-        check(sum(F(1, factorial(j)) for j in range(10)) + F(11, 10*factorial(10)) < eu
-              and F(164873, 100000)**2 > eu, 'exponential enclosures')
-        check(F(9, 10)**3 <= F(3, 4), 'three-factor frame rounding')
-        group_check()
-        counts = {}
-        total_psd = 0
-        for a in (3, 2):
-            c = cover(a)
-            tests, inside = psd_checks(a)
-            counts[a] = (c, tests, inside)
-            total_psd += tests
-        check(counts[3][0] == 37 and counts[2][0] == 62, 'M_12 leaf counts')
-        print(f'[Stage 5] Mathieu M_12 global closure: (3,12.2)={counts[3][0]} leaves, '
-              f'(2,12.2)={counts[2][0]} leaves; {total_psd} exact PSD instances ({counts[3][2]}+{counts[2][2]} in-window)')
-        return {(12, 2, 3), (12, 2, 2)}, total_psd
-    return run_mathieu12()
+    group_check()
+    return sum(psd_checks(a) for a in (3,2))
 
 
-# ============================================================================
-# Stage 6: Companion block-permanent & subdirect-kernel exact integer checks
-# ============================================================================
 def stage_companion_checks():
-
 
 
     ZERO = (0, 0)
@@ -6769,7 +3613,6 @@ def stage_companion_checks():
         check(factorial(a)**2 > a**a * comb(2*a, a), "off-diagonal counterexample")
         check(factorial(22)**2 > 22**22 * comb(44, 22), "Fourier threshold")
         check(22*(22-10)-5 > 0, "positive factorial ratio tail")
-        pass
 
 
     def stress_larger_blocks():
@@ -6857,11 +3700,18 @@ def stage_companion_checks():
                       "occupation generating bounds")
                 if m == 1 and max(root) == 1:
                     check(1 + comb(a, 2)*event <= ratio, "two-particle coefficient")
-        pass
 
 
     def scalar_checks():
+        def star_terms(u, k):
+            t = F(2*u, k*(k+2))
+            check(t <= 1, "admissible star parameter")
+            return (u*(1-t), t*k, t*k*k)
+        # Negative and zero strengths use only the cut. Sample both boundaries.
+        for u, k in product((-2, -1, 0), (1, 2, 3, 4)):
+            check(max(star_terms(u, k)) <= 0, "nonpositive star coefficients")
         theta = Fraction(3, 4)
+        check(star_terms(3, 2) == (F(3, 4), F(3, 2), 3), "three-cell star")
         check(theta*4 == 3 and (3*(1-theta) + 4*theta)/3 == Fraction(5, 4)
               and 4*theta/3 == 1, "three-block coefficients")
         # The squared-variable AM-GM identity has degree <= 3 in each variable.
@@ -6869,6 +3719,17 @@ def stage_companion_checks():
         for x, y, z in product(range(4), repeat=3):
             check((x+y+z)*(x*y+y*z+z*x)-9*x*y*z ==
                   x*(y-z)**2+y*(z-x)**2+z*(x-y)**2, "three-variable identity")
+        # Downstream applications of the tuned star: endpoint chord comparisons.
+        for a in (3,4):
+            slope = a*(1-F(2*a,15)+F(4,5))
+            A, B, C = star_terms(a, 3)
+            check(A+2*B == slope and C > 0, "three-pivot coefficients")
+            check((1+slope)**100>=(1+a)**111, "three-pivot chord")
+        A, B, C = star_terms(4, 4)
+        check(A+2*B == C == F(16, 3), "quartic coefficients")
+        for t in (0,1,3):
+            check((1+F(16,9)*(t+max(0,t-1)))**5 >= (1+F(4*t,3))**6,
+                  "quartic chord")
         check(100**3 < 4*63**3, "37/100 is an admissible orthogonal tilt")
         for a, b in ((6, 5), (7, 6), (9, 7)):
             check(comb(a, 2)*6*(b//2) >= b*(b-1)*(2*b-1), "finite all-top examples")
@@ -6887,7 +3748,6 @@ def stage_companion_checks():
         v = [1, -1, 1, -1]
         check(sum(v[i]*v[j]*isqrt(sq(inner(xx[i], xx[j])))
                   for i in range(4) for j in range(4)) == -2, "indefinite weight")
-        pass
 
 
     def power_checks():
@@ -6904,7 +3764,6 @@ def stage_companion_checks():
             check(permanent([[sq(v) for v in row] for row in mat]) <= p*p,
                   "power-block square estimate")
             check(sum(comb(b, k) for k in range(b+1)) == 2**b, "purity coefficients")
-        pass
 
 
     def kernel_examples():
@@ -6925,11 +3784,13 @@ def stage_companion_checks():
         # The three overlapping projections of G^3: a direct Cauchy-Schwarz
         # test with G=S3, arbitrary strictly positive integer functions.
         g = list(permutations(range(3)))
+        pairs = list(product(g, repeat=3))
+        check(len(set((x,y) for x,y,z in pairs))==len(g)**2<len(pairs), "noninjective coordinate")
+        check(len({((x,y),(y,z),(z,x)) for x,y,z in pairs})==len(pairs), "joint injection")
         rng = Random(1966)
         fs = [{(x, y): rng.randrange(1, 8) for x, y in product(g, repeat=2)} for _ in range(3)]
         value = sum(fs[0][x,y]*fs[1][y,z]*fs[2][z,x] for x,y,z in product(g, repeat=3))
         check(value**2 <= prod(sum(v*v for v in f.values()) for f in fs), "overlapping projections")
-        pass
 
 
     def run_companion_checks():
@@ -6941,11 +3802,10 @@ def stage_companion_checks():
         n_pairs = stress_pairs()
         n_larger = stress_larger_blocks()
         n_total = n_pairs + n_larger
-        check(n_pairs == 63 and n_larger == 36 and n_total == 99, "Stage 6 PSD instance count")
-        print(f'[Stage 6] Companion block-permanent & subdirect-kernel suite: certified ({n_total} reciprocal PSD instances)')
+        check(n_pairs == 63 and n_larger == 36 and n_total == 99, "Companion PSD instance count")
+        print(f'[Examples] Block and kernel examples passed ({n_total} reciprocal PSD instances)')
         return n_total
     return run_companion_checks()
-
 
 # ============================================================================
 # Main global assembly & zero-exception ledger verification
@@ -6962,34 +3822,20 @@ def main():
     print("[AST] Verified 0 ast.Assert nodes and 0 float/complex literals")
 
     alg_hists, alg_profiles, alg_bsgs = build_exact_algebraic_inventories()
-    ok, small_map, containers, profiles, psd1 = stage_census_and_uniform_six(alg_hists, alg_profiles, alg_bsgs)
-    ok_s2, psd2 = stage_higher_arity_and_deg16_24(profiles)
-    ok_s3, open_s3, psd3 = stage_small_degree_lp()
-    ok_s4, psd4 = stage_gaussian_covariance_closures()
-    ok_s5, psd5 = stage_mathieu12_closure()
-    psd6 = stage_companion_checks()
-    psd_total = psd1 + psd2 + psd3 + psd4 + psd5 + psd6
-    top_check(psd_total == 541, f"total PSD test instances {psd_total} != 541")
-
-    # Confirm Stages 4 and 5 close every single residual window left by Stage 3
-    top_check(set(open_s3) <= (ok_s4 | ok_s5), "residual Stage 3 windows not fully closed")
-
-    # Combine all certified triples and propagate subgroup monotonicity in the same action
-    all_ok = set(ok) | ok_s2 | ok_s3 | ok_s4 | ok_s5
-    for b, parent, children in containers:
-        for a in range(2, 7):
-            if (b, parent, a) in all_ok:
-                all_ok.update((b, child, a) for child in children)
-
-    # Global zero-exception audit across all 188 non-giant actions in b=5..32 and all a=2..6
-    top_check(len(small_map) == 188, "small catalogue size")
-    for a in range(2, 7):
-        missing = sorted(k for k in small_map if (*k, a) not in all_ok)
-        top_check(not missing, f"uncertified actions remain at a={a}: {missing}")
-
-    print(f"[Global Ledger] 188/188 non-giant primitive actions in b=5..32 CLOSED at every a in {{2,3,4,5,6}} "
-          f"(and a>=6 uniformly); 2496/2496 in b=33..450 pass T_3<=1; b>=451 tail certified; "
-          f"{psd_total} PSD test instances; 0 exceptions remain")
+    ok, small_map, parents, profiles, psd1 = stage_census(alg_hists, alg_profiles, alg_bsgs)
+    counts = (psd1, structured_examples(profiles), phase_examples(profiles),
+              affine_examples(profiles), mathieu_examples(), stage_companion_checks())
+    top_check(counts==(173,154,69,12,34,99),f"PSD regression counts {counts}")
+    print(f"[Examples] {sum(counts)} exact PSD tests {counts}", flush=True)
+    ok.update(stage_residual(small_map, profiles, parents, ok))
+    for child,parent in parents.items():
+        for a in range(2,11):
+            if (*parent,a) in ok:
+                ok.add((*child,a))
+    for a in range(2,11):
+        missing = sorted(k for k in small_map if (*k,a) not in ok)
+        top_check(not missing,f"uncertified actions at a={a}: {missing}")
+    print("[Coverage] 188 actions at strengths 2 through 10, 2496 middle actions, tail arithmetic. Strict for R > 1.")
     print("PASS")
 
 

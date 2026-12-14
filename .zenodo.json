@@ -2,8 +2,8 @@
   "title": "Unconditional Permanental Dominance for Imprimitive Groups with Non-Giant Primitive Tops",
   "upload_type": "publication",
   "publication_type": "preprint",
-  "publication_date": "2026-12-11",
-  "version": "1.0.0",
+  "publication_date": "2026-12-15",
+  "version": "v1.1.0",
   "access_right": "open",
   "license": "cc-by-4.0",
   "creators": [
@@ -18,7 +18,7 @@
       "affiliations": []
     }
   ],
-  "description": "Proves the unconditional reciprocal-metric block-permanent inequality sum_{tau in T} prod_{i=1}^b W_{i,tau(i)} <= per(A) for every block size a >= 2, every degree b >= 5, every non-giant primitive top T <= S_b (not containing A_b), and every complex Hermitian positive semidefinite matrix A of arbitrary rank, with zero lower cutoff on the degree and zero finite exceptions. Deduces unconditional block-diagonal trace transfer (Corollary A1) to every subgroup of S_a wr T and vector-state operator transfer (Corollary A2) to every subgroup of L wr T (including arbitrary subdirect kernels and arbitrary top lifts), covering supersolvable, odd-order, and solvable bases via the companion operator-level theorems. Establishes the exact dividing line between reciprocal and entrywise-absolute block weights (equality at a = 2 including singular Grams; real counterexamples for every a >= 3, b >= 2; identity-diagonal counterexamples at a = 32 real and every a >= 22 complex), three-block reciprocal dominance for all a >= 2, an O_M(log b) full-top threshold for internally orthogonal directions of multiplicity at most M, representation-wise projective-commutator and faithful-coordinate counting-measure Brascamp-Lieb subdirect-kernel criteria, and classification-free low-rank, Jordan, and Babai bounds.",
+  "description": "For a complex positive semidefinite Gram matrix A partitioned into b cells of size a, let W(i,j) be the infimum of the geometric mean of the two cell permanents in reciprocal metrics. For a at least 2 and b at least 5, the sum over any primitive top T not containing the alternating group of the products of W(i,t(i)) is at most per(A). The comparison transfers trace dominance from the cell kernel and vector-state dominance from a base group. The paper also treats absolute mixed weights, small symmetric tops and subdirect kernels.\n\nA single Gaussian covariance now controls the successive images of a permutation base in the remaining small actions. For six pairs, counting incidences in an invariant family of five perfect matchings gives a direct proof in the lower range of the normalized permanent. The strict estimates identify equality for positive diagonal precisely with orthogonality between distinct cell spans. The subdirect criteria distinguish faithful actions of the coordinate groups from injectivity of individual projections.",
   "keywords": [
     "Lieb's permanental dominance conjecture",
     "immanants",
@@ -31,9 +31,10 @@
   ],
   "related_identifiers": [
     {
-      "identifier": "https://github.com/zxcipo753/lieb-imprimitive-non-giant-wreath-dominance/tree/v1.0.0",
+      "identifier": "https://github.com/zxcipo753/lieb-imprimitive-non-giant-wreath-dominance",
       "relation": "issupplementto",
       "scheme": "url"
     }
-  ]
+  ],
+  "publisher": "Zenodo"
 }
